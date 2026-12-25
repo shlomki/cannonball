@@ -30,6 +30,37 @@ uv tool install cannonball-eos   # or: pipx install cannonball-eos
 cannonball --install-service     # runs it now and at login
 ```
 
+### Network and firewall requirements
+
+Auto-send pairing uses Bonjour/mDNS to discover the computer. The computer and
+camera must be on the same local network, and UDP port **5353** must be
+allowed for mDNS multicast (`224.0.0.251`). Cannonball then connects to the
+camera over outbound TCP port **15740** for PTP/IP. The announced TCP port
+15741 is not a listening port and does not need to be opened; SSDP/UDP 1900 is
+not used.
+
+On Fedora or RHEL, inspect the active zone with `firewall-cmd --get-active-zones`
+and allow the standard mDNS service in that zone:
+
+```sh
+sudo firewall-cmd --permanent --zone=<active-zone> --add-service=mdns
+sudo firewall-cmd --reload
+```
+
+On Ubuntu or Debian, if UFW is enabled, allow mDNS on the LAN interface:
+
+```sh
+sudo ufw allow in on <lan-interface> to any port 5353 proto udp
+```
+
+macOS normally needs no manual port rule, but Cannonball must be granted Local
+Network access when prompted.
+
+Wi-Fi client isolation, multicast filtering, or a network configuration that
+places the camera and computer in different VLANs can prevent Bonjour packets
+from reaching the other device. Disable client isolation or permit mDNS
+forwarding between the relevant VLANs, or place both devices on the same LAN.
+
 ## Pair the camera
 
 With Cannonball running, on the camera: **Wireless settings > Wi-Fi function >
@@ -51,7 +82,7 @@ destination = "~/Pictures"
 subfolder = "{date:%Y_%m_%d}"  # by capture date; "" for none
 ```
 
-Every setting is in [`cannonball/defaults.toml`](https://github.com/thomergil/cannonball/blob/main/cannonball/defaults.toml).
+Every setting is in [`cannonball/defaults.toml`](https://github.com/thomergil/cannonball/blob/main/cannonball/defaults.toml). The default idle wait is 300 seconds because some cameras, including the EOS R in testing, take longer to queue an auto-send image.
 Restart Cannonball after a change (Linux: `systemctl --user restart cannonball`). Logs: `~/Library/Logs/cannonball.log` (macOS),
 `~/.local/state/cannonball/cannonball.log` (Linux).
 
