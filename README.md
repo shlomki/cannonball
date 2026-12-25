@@ -82,7 +82,7 @@ destination = "~/Pictures"
 subfolder = "{date:%Y_%m_%d}"  # by capture date; "" for none
 ```
 
-Every setting is in [`cannonball/defaults.toml`](https://github.com/thomergil/cannonball/blob/main/cannonball/defaults.toml). The default idle wait is 300 seconds because some cameras, including the EOS R in testing, take longer to queue an auto-send image.
+Every setting is in [`cannonball/defaults.toml`](https://github.com/thomergil/cannonball/blob/main/cannonball/defaults.toml).
 Restart Cannonball after a change (Linux: `systemctl --user restart cannonball`). Logs: `~/Library/Logs/cannonball.log` (macOS),
 `~/.local/state/cannonball/cannonball.log` (Linux).
 
