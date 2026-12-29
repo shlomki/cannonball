@@ -1,5 +1,5 @@
 <!-- AI-only. Terse facts. -->
-# Architecture Contract — v5
+# Architecture Contract — v6
 > Binding. Enforce holds code to Parts, Interfaces, Rules; changes bump version
 > and add a History entry under .architecture/history/. Intent is nonbinding.
 
@@ -22,8 +22,8 @@ Owner priorities, in order: robustness with default settings and no user setup >
 
 ## Interfaces
 
-### supervisor → config · v3 · function
-`config.load(path: Path | None) -> Config`; only reads. Merges `defaults.toml` with user file; `defaults.toml` is the schema: user keys must exist there and match the default's type (int widens to float; bool is not int). Floats finite. Ranges: `config.RANGES`, timing ≥ 0 (`POSITIVE_TIMINGS` > 0). `Download.folder(when)` owns the folder rule (pattern formats to a relative path without `..`; symlinks allowed); `destination` absolute; `name` ≤ 63 bytes; `event_poll`, `connect_timeout`, `read_timeout` < `stall_timeout`; load checks it, worker uses it. Errors: `ConfigError(SystemExit)` one-line message `<path>: <problem>` (unknown key, bad type or range, TOML syntax, unreadable file; `supervisor()` adds an unusable `log_file`).
+### supervisor → config · v4 · function
+`config.load(path: Path | None) -> Config`; only reads. Merges `defaults.toml` with user file; `defaults.toml` is the schema: user keys must exist there and match the default's type (int widens to float; bool is not int). Floats finite. Ranges: `config.RANGES` (`keepalive_misses` 1..`ptpip.KEEPALIVE_MAX_MISSES`; int `timing.keepalive_idle`/`keepalive_interval` 1..`ptpip.KEEPALIVE_MAX`: Linux limits), timing ≥ 0 (`POSITIVE_TIMINGS` > 0). `Download.folder(when)` owns the folder rule (pattern formats to a relative path without `..`; symlinks allowed; load checks it, worker uses it); `destination` absolute; `name` ≤ 63 bytes; `event_poll`, `connect_timeout`, `read_timeout` < `stall_timeout`. Errors: `ConfigError(SystemExit)` one-line message `<path>: <problem>` (unknown key, bad type or range, TOML syntax, unreadable file; `supervisor()` adds an unusable `log_file`).
 `Config.networks: Networks`; `addr in networks` (IPv4 str); `networks.interfaces() -> {if_index: ipv4}`.
 GUID precedence: config `guid` > ITU2 plist 16-byte `ITU-initiatorGUID` (any error or other value = none) > `state_dir/guid` > new uuid4. `Config.guid_configured` = from config file. `config.store_guid(cfg) -> replaced: UUID | None` writes a non-config GUID to `state_dir/guid` via `disk.replace_text` when it differs; called only by `__main__.keep_guid`, which runs in `supervisor()` after logging starts and logs a replaced GUID as a warning (camera must be paired again). Stored GUID unreadable → `ConfigError` (never replaced); empty/non-UUID → replaced; read or write OSError → `ConfigError` `<state_dir>/guid: cannot read or keep the pairing GUID: <reason>`.
 App: `ConfigError` → line in `config.macos_log()` + one alert naming the problem, then quit (owner: a modal when Cannonball cannot work and the user can fix it).
@@ -35,9 +35,9 @@ App: `ConfigError` → line in `config.macos_log()` + one alert naming the probl
 - `events`: `status.Progress(event, file, count, message)`: `CONNECTED`; `RECEIVING{file}`; `SAVED`; `FINISHED{count}`; `ERROR{message}`; `REFUSED` (camera pings, macOS refuses connections). Supervisor tolerates half-written events from a killed worker.
 - Logs: worker root logger → `QueueHandler(log_queue)`; supervisor `QueueListener` writes them.
 
-### worker → ptpip · v2 · function
-`Client(host, guid: UUID, name, *, port, connect_timeout, op_timeout)`; `.connect()`; `.op(code, *params: int, timeout: float | None = None) -> (rc: int, params: list[int], data: bytes)`; `.close()`; `.camera_name`.
-- `op` never raises on non-OK `rc`; raises `ProtocolError` on a PTP/IP protocol failure (Init_Fail, short/bad framing, Cancel, tid mismatch, second Start_Data, data phase or Data payload > `MAX_DATA` (16 MiB; packet may add `DATA_HEADER`), control packet > `MAX_CONTROL`, > `MAX_PARAMS`) and `OSError` on transport failure (incl. `TimeoutError` after `timeout` (default `op_timeout`) without progress: only Start_Data and non-empty Data reset it). Image reads use `timing.read_timeout`: the 90D sends nothing for over 10 s on a session's first read, and a session that gives up loses the camera's Wi-Fi.
+### worker → ptpip · v3 · function
+`Client(host, guid: UUID, name, *, port, connect_timeout, op_timeout, keepalive: Keepalive)`; `Keepalive(idle: int, interval: int, misses: int)` frozen, `.deadline = idle + misses*interval` s; both sockets get SO_KEEPALIVE + idle/interval/count + unacked-data timeout = `deadline` (`UNACKED_TIMEOUT_OPTION`), else closed and the OSError raised; `.connect()`; `.op(code, *params: int, timeout: float | None = None) -> (rc: int, params: list[int], data: bytes)`; `.close()`; `.camera_name`.
+- `op` never raises on non-OK `rc`; raises `ProtocolError` on a PTP/IP protocol failure (Init_Fail, short/bad framing, Cancel, tid mismatch, second Start_Data, data phase or Data payload > `MAX_DATA` (16 MiB; packet may add `DATA_HEADER`), control packet > `MAX_CONTROL`, > `MAX_PARAMS`) and `OSError` on transport failure (incl. `TimeoutError` (errno None) after `timeout` (default `op_timeout`) without progress: only Start_Data and non-empty Data reset it; `ConnectionError(ETIMEDOUT)` from `.connect`/`.op` when the kernel drops the connection to a silent camera (keepalive or unacked timeout)). Image reads use `timing.read_timeout`: the 90D sends nothing for over 10 s on a session's first read, and a session that gives up loses the camera's Wi-Fi.
 - Event connection: kept open, Probe_Request answered on both connections, Data packets limited to `MAX_CONTROL`; events unused (Canon reports via GetEvent). `camera_name` passes `printable()`.
 - Client override: `worker.Session.client_class` (tests set it to the reference client).
 

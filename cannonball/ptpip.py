@@ -12,9 +12,13 @@ with the length including the 8-byte header.
 import logging
 import socket
 import struct
+import sys
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +40,21 @@ PROBE_REQUEST = 13
 PROBE_RESPONSE = 14
 
 DATA_PHASE_NONE_OR_IN = 1  # we never send data to the camera
+
+# Socket option for the idle time before the first keepalive probe: TCP_KEEPALIVE on
+# macOS (tcp(4)), TCP_KEEPIDLE on Linux (tcp(7)).
+KEEPALIVE_IDLE_OPTION = socket.TCP_KEEPALIVE if sys.platform == "darwin" else socket.TCP_KEEPIDLE
+# Socket option that drops a connection when sent data stays unacknowledged for the
+# set time: Linux keepalive sends no probes while sent data is unacknowledged, so
+# this enforces the deadline there; on macOS, keepalive does and this is a backstop.
+# Linux: TCP_USER_TIMEOUT in milliseconds (tcp(7)); macOS: TCP_RXT_CONNDROPTIME in
+# seconds, 0x80 in <netinet/tcp.h>, not exported by Python's socket module.
+UNACKED_TIMEOUT_OPTION, UNACKED_TIMEOUT_UNIT = (0x80, 1) if sys.platform == "darwin" else (socket.TCP_USER_TIMEOUT, 1000)
+SOCKOPT_MAX = 2**31 - 1  # setsockopt takes a C int
+# Linux limits (MAX_TCP_KEEPIDLE, MAX_TCP_KEEPINTVL, MAX_TCP_KEEPCNT in include/net/tcp.h).
+KEEPALIVE_MAX = 32767  # seconds, for the idle time and the interval
+KEEPALIVE_MAX_MISSES = 127
+
 # Bounds on what an untrusted peer can make us allocate.
 MAX_DATA = 16 * 1024 * 1024  # one data phase, and so one Data packet; bounds download.chunk_size_mb
 MAX_CONTROL = 4096  # any other packet
@@ -87,8 +106,37 @@ def printable(text: str, limit: int) -> str:
     return "".join(ch for ch in text if ch.isprintable())[:limit]
 
 
+@contextmanager
+def _lost_connection(during: str) -> Iterator[None]:
+    """Raise ConnectionError for the system's ETIMEDOUT: keepalive or the
+    unacknowledged-data timeout dropped the connection. Socket timeouts and
+    op's own deadline raise TimeoutError without errno, and pass through."""
+    try:
+        yield
+    except TimeoutError as e:
+        if e.errno is None:
+            raise
+        raise ConnectionError(e.errno, f"the camera stopped answering during {during}") from e
+
+
 def _utf16z(text: str) -> bytes:
     return (text + "\0").encode("utf-16le")
+
+
+@dataclass(frozen=True)
+class Keepalive:
+    """TCP keepalive for a camera connection: a camera that drops off the network
+    sends no reset, so without probes a wait for its answer lasts the operation's
+    whole timeout."""
+
+    idle: int  # seconds of silence before the first probe, 1..KEEPALIVE_MAX
+    interval: int  # seconds between probes, 1..KEEPALIVE_MAX
+    misses: int  # unanswered probes that end the connection, 1..KEEPALIVE_MAX_MISSES
+
+    @property
+    def deadline(self) -> int:
+        """Seconds from the camera's last answer until the connection ends."""
+        return self.idle + self.misses * self.interval
 
 
 class Client:
@@ -97,16 +145,28 @@ class Client:
     op() returns (response code, response params, data) and does not raise on
     a non-OK response code; it raises ProtocolError when the camera breaks the
     protocol, TimeoutError when an operation goes its timeout without progress,
-    and OSError when the connection fails.
+    ConnectionError when the camera stopped answering (keepalive gave up), and
+    OSError when the connection fails otherwise.
     """
 
-    def __init__(self, host: str, guid: uuid.UUID, name: str, *, port: int, connect_timeout: float, op_timeout: float):
+    def __init__(
+        self,
+        host: str,
+        guid: uuid.UUID,
+        name: str,
+        *,
+        port: int,
+        connect_timeout: float,
+        op_timeout: float,
+        keepalive: Keepalive,
+    ):
         self.host = host
         self.port = port
         self.guid = guid
         self.name = name
         self.connect_timeout = connect_timeout
         self.op_timeout = op_timeout
+        self.keepalive = keepalive
         self.camera_name = ""
         self.camera_guid: uuid.UUID | None = None
         self.cmd: socket.socket | None = None
@@ -118,11 +178,27 @@ class Client:
 
     def _open(self) -> socket.socket:
         sock = socket.create_connection((self.host, self.port), timeout=self.connect_timeout)
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        k = self.keepalive
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            # An EOS 90D kept answering probes during its slow first read of a
+            # session, so keepalive does not end slow reads.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            sock.setsockopt(socket.IPPROTO_TCP, KEEPALIVE_IDLE_OPTION, k.idle)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, k.interval)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, k.misses)
+            unacked = min(k.deadline * UNACKED_TIMEOUT_UNIT, SOCKOPT_MAX)
+            sock.setsockopt(socket.IPPROTO_TCP, UNACKED_TIMEOUT_OPTION, unacked)
+        except OSError:
+            sock.close()
+            raise
         return sock
 
     def connect(self) -> None:
+        with _lost_connection("the connection setup"):
+            self._connect()
+
+    def _connect(self) -> None:
         self.cmd = self._open()
         self.cmd.sendall(packet(INIT_COMMAND_REQUEST, self.guid.bytes + _utf16z(self.name) + struct.pack("<I", VERSION)))
         kind, body = recv_packet(self.cmd, max_data=MAX_CONTROL)
@@ -170,6 +246,10 @@ class Client:
     def op(self, code: int, *params: int, timeout: float | None = None) -> tuple[int, list[int], bytes]:
         """timeout: how long the operation may go without progress; op_timeout if None."""
         timeout = self.op_timeout if timeout is None else timeout
+        with _lost_connection(f"operation 0x{code:04X}"):
+            return self._op(code, params, timeout)
+
+    def _op(self, code: int, params: tuple[int, ...], timeout: float) -> tuple[int, list[int], bytes]:
         self._tid += 1
         tid = self._tid
         body = struct.pack("<IHI", DATA_PHASE_NONE_OR_IN, code, tid) + struct.pack(f"<{len(params)}I", *params)
@@ -188,7 +268,9 @@ class Client:
                     raise TimeoutError
                 self.cmd.settimeout(remaining)
                 kind, body = recv_packet(self.cmd)
-            except TimeoutError:
+            except TimeoutError as e:
+                if e.errno is not None:  # the system dropped the connection: _lost_connection raises it as ConnectionError
+                    raise
                 got = "no data phase" if expected is None else f"{len(data)} of {expected} bytes"
                 raise TimeoutError(f"no progress on operation 0x{code:04X} for {timeout:g}s ({got})") from None
             if kind == OPERATION_RESPONSE:

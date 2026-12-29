@@ -66,6 +66,8 @@ class Timing:
     event_poll: float
     idle_timeout: float
     stall_timeout: float
+    keepalive_idle: int
+    keepalive_interval: int
     retry_delay: float
     resync_after: float
     ping_timeout: float
@@ -104,6 +106,7 @@ class Config:
     log_level: str
     timing: Timing
     ping_misses: int
+    keepalive_misses: int
     path: Path | None = None  # the user's file, if there is one
     guid_configured: bool = False  # guid comes from the config file, so it is not stored
 
@@ -202,6 +205,9 @@ RANGES = {
     "download.chunk_size_mb": (MIN_CHUNK_MB, ptpip.MAX_DATA / consts.MIB),
     "download.reserve_mb": (0, None),
     "timing.ping_timeout": (1, None),
+    "keepalive_misses": (1, ptpip.KEEPALIVE_MAX_MISSES),
+    "timing.keepalive_idle": (1, ptpip.KEEPALIVE_MAX),
+    "timing.keepalive_interval": (1, ptpip.KEEPALIVE_MAX),
 }
 
 
@@ -271,5 +277,6 @@ def load(path: Path | None = None) -> Config:
         log_level=log_level,
         timing=Timing(**raw["timing"]),
         ping_misses=raw["ping_misses"],
+        keepalive_misses=raw["keepalive_misses"],
         path=path if path.exists() else None,
     )

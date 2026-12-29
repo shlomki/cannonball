@@ -54,7 +54,7 @@ def ref_client(ref):
     """The reference behind cannonball's Client interface, used as cannonball used it."""
 
     class Reference:
-        def __init__(self, host, guid, name, *, port, connect_timeout, op_timeout):
+        def __init__(self, host, guid, name, *, port, connect_timeout, op_timeout, keepalive):  # the reference ignores keepalive: socket options change no bytes sent
             self.c = ref.PTPIPClient(host, guid.hex, name, log=lambda *a: None, timeout=connect_timeout)
             self.op_timeout = op_timeout
 

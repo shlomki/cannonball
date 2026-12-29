@@ -1,9 +1,12 @@
 """The PTP/IP client on its own: handshake, framing, and what a broken peer can do to it."""
 
+import errno
+import os
 import socket
 import struct
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from conftest import GUID, images
@@ -16,6 +19,7 @@ from cannonball.ptpip import Client, ProtocolError
 def client(port, **kw):
     kw.setdefault("op_timeout", 2.0)
     kw.setdefault("connect_timeout", 2.0)
+    kw.setdefault("keepalive", ptpip.Keepalive(idle=5, interval=3, misses=5))
     return Client("127.0.0.1", GUID, "testhost", port=port, **kw)
 
 
@@ -30,6 +34,90 @@ def test_handshake():
     body = GUID.bytes + "testhost\0".encode("utf-16le") + struct.pack("<I", 0x00010000)
     assert bytes(cam.cmd_stream[: 8 + len(body)]) == pkt(1, body)
     assert bytes(cam.event_stream[:12]) == pkt(3, struct.pack("<I", 1))
+
+
+def test_both_connections_set_keepalive_options():
+    # A vanished camera cannot be simulated here: on loopback the system answers every probe.
+    keepalive = ptpip.Keepalive(idle=4, interval=2, misses=6)
+    with FakeCamera(GUID, []) as cam:
+        c = client(cam.port, keepalive=keepalive)
+        c.connect()
+        for sock in (c.cmd, c.event):
+            assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+            assert sock.getsockopt(socket.IPPROTO_TCP, ptpip.KEEPALIVE_IDLE_OPTION) == 4
+            assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL) == 2
+            assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT) == 6
+            unacked = sock.getsockopt(socket.IPPROTO_TCP, ptpip.UNACKED_TIMEOUT_OPTION)
+            assert unacked == 16 * ptpip.UNACKED_TIMEOUT_UNIT  # 4 + 6 x 2 seconds
+        c.close()
+
+
+def test_largest_keepalive_fits_the_socket_option(monkeypatch):
+    monkeypatch.setattr(ptpip, "UNACKED_TIMEOUT_UNIT", 1000)  # Linux's, in milliseconds
+    keepalive = ptpip.Keepalive(ptpip.KEEPALIVE_MAX, ptpip.KEEPALIVE_MAX, ptpip.KEEPALIVE_MAX_MISSES)
+    with FakeCamera(GUID, []) as cam:
+        c = client(cam.port, keepalive=keepalive)
+        c.connect()  # a C int overflow would raise here
+        c.close()
+
+
+def dropped(*a, **kw):
+    raise OSError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT))
+
+
+@pytest.mark.parametrize("on", ["receive", "send"])
+def test_keepalive_failure_is_a_lost_connection(monkeypatch, on):
+    with FakeCamera(GUID, []) as cam:
+        c = client(cam.port, op_timeout=120.0)
+        c.connect()
+        if on == "receive":
+            monkeypatch.setattr(ptpip, "recv_packet", dropped)
+        else:
+            real, c.cmd = c.cmd, SimpleNamespace(settimeout=lambda t: None, sendall=dropped)
+        try:
+            with pytest.raises(ConnectionError, match="stopped answering during operation 0x1001") as info:
+                c.op(0x1001)
+        finally:
+            if on == "send":
+                c.cmd = real
+            c.close()
+    assert info.value.errno == errno.ETIMEDOUT
+
+
+def test_keepalive_failure_while_connecting_is_a_lost_connection(monkeypatch):
+    monkeypatch.setattr(ptpip, "recv_packet", dropped)
+    with FakeCamera(GUID, []) as cam:
+        c = client(cam.port)
+        with pytest.raises(ConnectionError, match="stopped answering during the connection setup"):
+            c.connect()
+        c.close()
+
+
+def test_failed_socket_option_closes_the_socket(monkeypatch):
+    opened = []
+    real = socket.create_connection
+
+    class Refusing:  # a system without the last option set
+        def __init__(self, sock):
+            self.sock = sock
+
+        def setsockopt(self, level, option, value):
+            if option == ptpip.UNACKED_TIMEOUT_OPTION:
+                raise OSError(errno.ENOPROTOOPT, os.strerror(errno.ENOPROTOOPT))
+            self.sock.setsockopt(level, option, value)
+
+        def close(self):
+            self.sock.close()
+
+    def refusing(*a, **kw):
+        opened.append(real(*a, **kw))
+        return Refusing(opened[-1])
+
+    monkeypatch.setattr(ptpip.socket, "create_connection", refusing)
+    with FakeCamera(GUID, []) as cam:
+        with pytest.raises(OSError):
+            client(cam.port).connect()
+    assert opened and all(sock.fileno() == -1 for sock in opened)
 
 
 def test_operation_encoding_and_data():

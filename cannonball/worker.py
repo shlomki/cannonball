@@ -27,7 +27,7 @@ from pathlib import Path
 from . import canon, consts, disk
 from .canon import RC_OK
 from .config import Config
-from .ptpip import Client, ProtocolError
+from .ptpip import Client, Keepalive, ProtocolError
 from .status import Event, Progress
 
 log = logging.getLogger("cannonball.worker")
@@ -65,7 +65,7 @@ class Session:
         self.beat = heartbeat
         self.notify = notify  # progress events for the status display
         self.c: Client | None = None
-        self.connect_error: int | None = None
+        self.connect_error: Exception | None = None  # the last attempt's
         self.read_ready = False
 
     def op(self, code: int, *params: int, timeout: float | None = None) -> tuple[list[int], bytes]:
@@ -87,12 +87,13 @@ class Session:
                 port=self.cfg.port,
                 connect_timeout=self.cfg.timing.connect_timeout,
                 op_timeout=self.cfg.timing.op_timeout,
+                keepalive=Keepalive(self.cfg.timing.keepalive_idle, self.cfg.timing.keepalive_interval, self.cfg.keepalive_misses),
             )
             try:
                 c.connect()
             except (OSError, ProtocolError) as e:
                 log.debug("%s: connect: %s", self.host, e)
-                self.connect_error = getattr(e, "errno", None)
+                self.connect_error = e
                 c.close()
                 time.sleep(self.cfg.timing.connect_retry)
                 continue
@@ -232,8 +233,8 @@ class Session:
     def run(self) -> int:
         self.remove_partial()
         if not self.connect():
-            log.info("%s: no PTP/IP session within %.0fs", self.host, self.cfg.timing.connect_window)
-            if self.connect_error == errno.EHOSTUNREACH and sys.platform == "darwin":
+            log.info("%s: no PTP/IP session within %.0fs (%s)", self.host, self.cfg.timing.connect_window, self.connect_error)
+            if getattr(self.connect_error, "errno", None) == errno.EHOSTUNREACH and sys.platform == "darwin":
                 # The camera answers pings, but macOS refuses our connections.
                 log.warning("%s", consts.LOCAL_NETWORK_HINT)
                 self.notify(Progress(Event.REFUSED))

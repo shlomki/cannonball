@@ -17,7 +17,7 @@ import pytest
 from conftest import CHUNK, GUID, images
 from fakecam import FakeCamera, Image
 
-from cannonball import canon, consts, disk, worker
+from cannonball import canon, consts, disk, ptpip, worker
 from cannonball.ptpip import ProtocolError
 from cannonball.status import Event, Progress
 from cannonball.worker import Session
@@ -429,3 +429,17 @@ def test_download_keeps_the_reserve_free(cfg_for, monkeypatch, spare):
             assert run(cfg)[0] == worker.OK
     assert cam.acked == ([] if spare < 0 else [imgs[0].handle])
     assert len(saved(cfg)) == (0 if spare < 0 else 1)
+
+
+def test_session_uses_the_configured_keepalive(cfg_for, monkeypatch):
+    used = []
+
+    class Recording(ptpip.Client):
+        def __init__(self, *a, keepalive, **kw):
+            used.append(keepalive)
+            super().__init__(*a, keepalive=keepalive, **kw)
+
+    monkeypatch.setattr(Session, "client_class", Recording)
+    with FakeCamera(GUID, []) as cam:
+        run(cfg_for(cam.port, keepalive_misses=4, **{"timing.keepalive_idle": 7, "timing.keepalive_interval": 2}))
+    assert used and set(used) == {ptpip.Keepalive(idle=7, interval=2, misses=4)}

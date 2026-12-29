@@ -38,6 +38,10 @@ log_level = "INFO"
 
 # Missed pings in a row before the camera counts as gone (its Wi-Fi drops some).
 ping_misses = 3
+# Unanswered keepalive probes in a row that end a session with the camera
+# (timing.keepalive_*), at most 127. Keep it above 1: the camera's Wi-Fi drops
+# some probes, and ending a healthy session makes the camera turn its Wi-Fi off.
+keepalive_misses = 5
 
 [download]
 destination = "~/Pictures"
@@ -59,6 +63,10 @@ read_timeout = 120.0      # the same for an image read: the camera prepares the 
 event_poll = 1.0          # how often to ask the camera for new images
 idle_timeout = 10.0       # end the session once the camera has sent nothing this long
 stall_timeout = 180.0     # restart a session that makes no progress this long
+# A camera that drops off the network ends the session keepalive_idle +
+# keepalive_misses x keepalive_interval seconds after its last answer (20 s here).
+keepalive_idle = 5      # whole seconds of silence before the first probe, 1 to 32767
+keepalive_interval = 3  # whole seconds between probes, 1 to 32767
 retry_delay = 1.0         # wait after a failed session
 resync_after = 5.0        # wait after a completed session
 ping_timeout = 1.0        # one reachability check; ping takes whole seconds, at least 1
