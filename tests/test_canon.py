@@ -1,5 +1,7 @@
 import struct
 
+import pytest
+
 from cannonball import canon
 
 
@@ -19,6 +21,30 @@ def test_events_stop_at_garbage():
     assert len(list(canon.events(good + struct.pack("<II", 4, 0) + good))) == 1  # length < 8
     assert len(list(canon.events(good + struct.pack("<II", 999, 0)))) == 1  # runs past the end
     assert list(canon.events(b"")) == [] and list(canon.events(b"\0" * 7)) == []
+
+
+def c1b1(state):
+    return struct.pack("<III", 12, 0xC1B1, state)
+
+
+END = struct.pack("<II", 8, 0)
+
+
+@pytest.mark.parametrize("data, expected", [
+    (c1b1(0) + END, 0),
+    (c1b1(1) + END, 1),
+    (c1b1(2) + END, None),  # the EOS 90D while it sends
+    (c1b1(3) + END, None),  # the EOS 90D once it has sent its last image
+    (c1b1(3) + c1b1(0) + END, 0),  # the last state counts
+    (c1b1(0) + c1b1(3) + END, None),
+    (c1b1(0) + c1ab(0x91900010, 2, "a") + END, None),  # an image to send
+    (struct.pack("<II", 10, 0xC1B1) + b"\0\0" + END, None),  # a state too short to read
+    (struct.pack("<II", 4, 0) + c1b1(0) + END, None),  # garbage first: the parse stops
+    (END, None),
+    (b"", None),
+])
+def test_pairing_request(data, expected):
+    assert canon.pairing_request(data) == expected
 
 
 def test_short_object_record_is_skipped():

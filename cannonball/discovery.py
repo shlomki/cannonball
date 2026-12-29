@@ -21,6 +21,7 @@ import ipaddress
 import logging
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -44,6 +45,8 @@ def computer_txt(guid: str, name: str) -> dict[str, str]:
 class Discovery(ABC):
     """Announce this computer and report paired cameras on the local network."""
 
+    RESPONDER: str  # what announces and browses, for the log
+
     def __init__(self, cfg: Config, on_camera: OnCamera):
         self.cfg = cfg
         self.guid = str(cfg.guid).upper()
@@ -53,6 +56,7 @@ class Discovery(ABC):
 
     def found(self, address: str, txt: dict[str, str]) -> None:
         """Pass on a record if it is a camera paired with us, on the local network."""
+        log.debug("mDNS record from %s: %r", address, txt)  # %r: the record is untrusted
         if txt.get(consts.CAMERA_TXT_PAIRED_GUID, "").upper() != self.guid:
             return  # another computer's record, or a camera paired elsewhere
         if address not in self.lan:
@@ -63,8 +67,10 @@ class Discovery(ABC):
     def start(self, local: lan.Lan) -> None:
         """Start looking for cameras on *local*, the local network now."""
         self.lan = local
+        log.info("mDNS through %s", self.RESPONDER)
         if self.lan.networks:
-            log.info("local network: %s", self.lan.describe())
+            log.info("local network: %s, on %s", self.lan.describe(),
+                     ", ".join(f"{_interface_name(index)} {ip}" for index, ip in sorted(self.lan.interfaces.items())))
         else:
             log.warning("%s yet", self.lan.describe())
         self._start()
@@ -101,6 +107,8 @@ class Discovery(ABC):
 
 class MacDiscovery(Discovery):
     """Through mDNSResponder's DNS-SD API."""
+
+    RESPONDER = "mDNSResponder"
 
     def __init__(self, cfg: Config, on_camera: OnCamera):
         super().__init__(cfg, on_camera)
@@ -151,6 +159,7 @@ class MacDiscovery(Discovery):
 class AvahiDiscovery(Discovery):
     """Through the Avahi daemon's command-line tools."""
 
+    RESPONDER = "avahi-daemon, which announces on the interfaces avahi-daemon.conf allows"
     PUBLISH = "avahi-publish-service"
     BROWSE = "avahi-browse"
     RESOLVED = "="  # first field of a resolved record in --parsable output
@@ -224,6 +233,8 @@ class AvahiDiscovery(Discovery):
 class ZeroconfDiscovery(Discovery):
     """python-zeroconf's own responder, bound to the local network's interfaces."""
 
+    RESPONDER = "python-zeroconf"
+
     def __init__(self, cfg: Config, on_camera: OnCamera):
         super().__init__(cfg, on_camera)
         self.zc = None
@@ -279,6 +290,14 @@ class ZeroconfDiscovery(Discovery):
         if self.zc:
             self.zc.close()
         self.zc = None
+
+
+def _interface_name(index: int) -> str:
+    """The interface's name, such as eth0, or its index as text if the interface is gone."""
+    try:
+        return socket.if_indextoname(index)
+    except OSError:
+        return str(index)
 
 
 def _stop(proc: subprocess.Popen | None) -> None:

@@ -131,6 +131,8 @@ def test_a_refusal_is_kept_while_the_browse_restarts(tmp_path, monkeypatch):
 class Recorder(discovery.Discovery):
     """A backend that only counts starts; healthy unless told otherwise."""
 
+    RESPONDER = "the recorder"
+
     def __init__(self, cfg):
         super().__init__(cfg, lambda address, txt: None)
         self.calls, self.healthy = [], True
@@ -165,6 +167,36 @@ def test_restarts_when_the_local_network_changes(tmp_path):
     assert "10.9.0.9" in d.lan
     d.healthy = False
     assert not d.alive(widened)
+
+
+def test_start_logs_the_responder_and_interfaces(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(discovery.socket, "if_indextoname", lambda index: {7: "eth0"}[index])
+    caplog.set_level("INFO", logger=discovery.__name__)
+    Recorder(make_config(tmp_path)).start(lan.Lan({7: "10.8.0.61"}, (ipaddress.IPv4Network("10.8.0.0/24"),)))
+    assert "mDNS through the recorder" in caplog.text
+    assert "local network: 10.8.0.0/24, on eth0 10.8.0.61" in caplog.text
+
+
+def test_start_without_an_interface_names_the_responder(tmp_path, caplog):
+    caplog.set_level("INFO", logger=discovery.__name__)
+    Recorder(make_config(tmp_path)).start(lan.Lan({}, ()))
+    assert "mDNS through the recorder" in caplog.text and "no Wi-Fi or Ethernet network yet" in caplog.text
+
+
+def test_interface_gone_is_logged_by_index(monkeypatch):
+    def gone(index):
+        raise OSError("no such device")
+
+    monkeypatch.setattr(discovery.socket, "if_indextoname", gone)
+    assert discovery._interface_name(7) == "7"
+
+
+def test_every_record_is_logged(found, caplog):
+    d, seen = found
+    caplog.set_level("DEBUG", logger=discovery.__name__)
+    d.found("10.8.0.60", {consts.CAMERA_TXT_PAIRED_GUID: "someone else", "vever.canon.com": "1-0000-0000-00-00-00"})
+    assert seen == []
+    assert "mDNS record from 10.8.0.60" in caplog.text and "1-0000-0000-00-00-00" in caplog.text
 
 
 def test_zeroconf_waits_quietly_for_an_interface(tmp_path, caplog):

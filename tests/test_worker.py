@@ -98,6 +98,29 @@ def test_no_images(cfg_for):
     assert not any(code == canon.READ for code, _ in cam.ops)
 
 
+def test_pairing_request_is_finished_at_once(cfg_for):
+    """A first GetEvent table with 0xC1B1 in a state a sending camera does not use and no image,
+    as reported for an EOS R being paired: the setup, then the finish, as ITU2 pairs
+    (epsimatic PROTOCOL.md section 6.1)."""
+    with FakeCamera(GUID, [], request_auto_send=0) as cam:
+        code, events = run(cfg_for(cam.port, **{"timing.idle_timeout": 1}))
+    assert code == worker.OK
+    assert cam.ops == [(canon.OPEN_SESSION, (canon.SESSION_ID,)), *canon.SETUP, *canon.FINISH]
+    assert events[-1] == Progress(Event.FINISHED, count=0)
+
+
+@pytest.mark.parametrize("state", [None, 2, 3])  # no 0xC1B1; the EOS 90D's: sending, and sent its last image
+@pytest.mark.parametrize("first_offer", [1, 2])  # the first image in the first table, or in the next
+def test_auto_send_states_of_a_sending_camera_are_a_transfer(cfg_for, state, first_offer):
+    imgs = images(10, CHUNK + 1)
+    with FakeCamera(GUID, imgs, request_auto_send=state, first_offer=first_offer) as cam:
+        code, _ = run(cfg_for(cam.port, **{"timing.idle_timeout": 2}))
+    assert code == worker.OK
+    assert cam.acked == [img.handle for img in imgs]
+    first_read = next(i for i, (op, _) in enumerate(cam.ops) if op == canon.READ)
+    assert [op for op, _ in cam.ops[:first_read]].count(canon.GET_EVENT) == first_offer
+
+
 @pytest.mark.parametrize("drop_after", [0, 1, CHUNK - 1, CHUNK, 2 * CHUNK + 5])
 def test_dropped_mid_file_then_resent_from_scratch(cfg_for, drop_after):
     imgs = images(3 * CHUNK + 7, 1000)

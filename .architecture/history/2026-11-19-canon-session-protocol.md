@@ -1,5 +1,5 @@
 <!-- AI-only. Terse facts. -->
-# Canon auto-send session protocol — 2026-11-19..20
+# Canon auto-send session protocol — 2026-11-19..12-29
 
 Facts verified on a real EOS 90D (firmware 1.1.1). Protocol source: epsimatic/canon-wifi-downloader PROTOCOL.md @85b60cd (captures of ITU2 + EOS 250D); op names from libgphoto2 `ptp.h`; session ID 0x41 from libgphoto2 issue #333.
 
@@ -20,9 +20,17 @@ Facts verified on a real EOS 90D (firmware 1.1.1). Protocol source: epsimatic/ca
 - Reading a send-queue count from a card listing: the "216" seen 2026-11-19 was the total on the card, not the send queue.
 
 ## Open
-- Camera offers one image at a time, next only after 0x9177; no queue size seen. 0xC1B1 RequestAutoSendImages undecoded. Worker logs non-property records at DEBUG to look for it. Blocks "Transferring X/Y" (Intent).
+- Camera offers one image at a time, next only after 0x9177; no queue size seen. 0xC1B1 is a send state, not a count (below). Worker logs non-property records at DEBUG to look for a count. Blocks "Transferring X/Y" (Intent).
 
-**Touches:** part worker, part canon, part ptpip, interface worker→ptpip, interface worker→canon, interface supervisor→worker, rule ack-after-durable-save, rule restart-image-from-zero, rule worker-isolation, rule no-camera-port-probes, rule wire-matches-golden, `cannonball/worker.py`, `cannonball/canon.py`, `tests/fakecam.py`
+## Pairing request (0xC1B1) — 2026-12-29
+- 0xC1B1 = PTP_EC_CANON_EOS_RequestAutoSendImages (libgphoto2 `ptp.h`:1363); body u32 state. 90D (owner's log, `~/Library/Logs/cannonball.log`, 2026-11-20): in every session; `02000000` (AUTO_SENDING) in the first table together with 0xC1AB; `03000000` (AUTO_SEND_DONE), often twice, in the GetEvent right after the last 0x9177, no image.
+- Decision (issue #2, PR #3 revised): first GetEvent table with no image and last 0xC1B1 state ∉ {2, 3} → camera is pairing: log INFO state, `finish(0)`, return OK, no polling. Source: epsimatic PROTOCOL.md §6.1 (ITU2 pairing session = SETUP, then 0x916D, 0x9115[0], 0x9114[0], CloseSession). Pinned by `tests/test_worker.py::test_pairing_request_is_finished_at_once` (rule wire-matches-golden, new-branch clause).
+- Dead end: PR #3's test (any 0xC1B1 and no image): 0xC1B1 is in every 90D session, so the state is what tells pairing from sending.
+- Pending: EOS R state value unknown; reporter (shlomki) to send a DEBUG log → restrict `pairing_request` to that state. Real-camera check: owner on 90D; EOS R not yet.
+- Accepted risk (deliberate): a camera whose first table has no image, a state ∉ {2, 3}, and images only from a later GetEvent ends its session early.
+- Dead end: PR #3's `idle_timeout` 300 s to keep EOS R sessions open: no evidence; 90D offers images at once. Kept 10 s.
+
+**Touches:** part worker, part canon, part ptpip, interface worker→ptpip, interface worker→canon, interface supervisor→worker, rule ack-after-durable-save, rule restart-image-from-zero, rule worker-isolation, rule no-camera-port-probes, rule wire-matches-golden, `cannonball/worker.py`, `cannonball/canon.py`, `tests/fakecam.py`, `tests/test_worker.py`, `canon.pairing_request`, `Session.finish`, Intent other EOS models, Intent send-queue size
 
 ## First read after power-on — 2026-11-20
 - The 90D may send nothing for ~50 s (observed 0.5–49.6 s) on the first `0x9174` after it switches on; later reads, and new images in the same session, start in < 1 s. Giving up (10 s `op_timeout`, or the old 60 s supervisor stall) drops the session and the camera turns Wi-Fi off: owner saw "always fails the first time, works the second". Fix: reads use `timing.read_timeout` (120 s; epsimatic PROTOCOL.md §7.4 says ≥ 120 s); `stall_timeout` 180 s must exceed it.
