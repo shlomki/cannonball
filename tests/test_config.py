@@ -1,16 +1,31 @@
+import errno
+import logging
+import os
+import plistlib
 import re
+import stat
 import tomllib
 import uuid
 
 import pytest
 import tomli_w
 
-from cannonball import config
+from cannonball import config, disk
 
 
 @pytest.fixture(autouse=True)
 def no_itu2(monkeypatch):
     monkeypatch.setattr(config, "_itu2_guid", lambda: None)
+
+
+@pytest.fixture
+def fresh_logging(monkeypatch):
+    """Undo supervisor()'s logging setup afterwards. Calling the returned function
+    clears the root handlers, as at the start of a new process."""
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    return lambda: setattr(root, "handlers", [])
 
 
 def load(tmp_path, raw):
@@ -55,7 +70,7 @@ def test_unknown_setting_is_an_error(tmp_path, raw):
     [
         {"networks": ["not a network"]},
         {"networks": "192.168.0.0/16"},
-        {"hosts": "192.168.1.5"},
+        {"hosts": "192.168.1.50"},
         {"hosts": [5]},
         {"timing": {"op_timeout": "soon"}},
         {"timing": {"op_timeout": True}},
@@ -110,12 +125,12 @@ def test_whole_numbers_are_accepted_for_seconds(tmp_path):
 
 def test_networks(tmp_path):
     cfg = load(tmp_path, {})
-    for inside in ["192.168.0.204", "10.1.2.3", "172.16.0.1", "172.31.255.255", "169.254.9.9"]:
+    for inside in ["192.168.0.50", "10.1.2.3", "172.16.0.1", "172.31.255.255", "169.254.9.9"]:
         assert inside in cfg.networks
-    for outside in ["96.120.65.25", "172.32.0.1", "8.8.8.8", "127.0.0.1", "not an address"]:
+    for outside in ["198.51.100.25", "172.32.0.1", "8.8.8.8", "127.0.0.1", "not an address"]:
         assert outside not in cfg.networks
-    narrow = load(tmp_path, {"networks": ["192.168.0.0/23"]})
-    assert "192.168.1.5" in narrow.networks and "10.0.0.1" not in narrow.networks
+    narrow = load(tmp_path, {"networks": ["10.20.0.0/23"]})
+    assert "10.20.1.50" in narrow.networks and "10.0.0.1" not in narrow.networks
 
 
 def test_interfaces_are_on_the_networks(tmp_path):
@@ -124,10 +139,25 @@ def test_interfaces_are_on_the_networks(tmp_path):
     assert load(tmp_path, {"networks": ["203.0.113.0/24"]}).networks.interfaces() == {}
 
 
+def start(tmp_path, raw):
+    """Load the config and keep its GUID, as Cannonball does at start: (config, replaced GUID)."""
+    cfg = load(tmp_path, raw)
+    return cfg, config.store_guid(cfg)
+
+
+def stored_file(tmp_path):
+    return tmp_path / "state" / config.consts.STATE_GUID
+
+
 def test_guid_from_config_wins(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "_itu2_guid", lambda: uuid.UUID(int=1))
     guid = uuid.uuid4()
     assert load(tmp_path, {"guid": str(guid)}).guid == guid
+
+
+def test_config_guid_is_not_stored(tmp_path):
+    assert start(tmp_path, {"guid": str(uuid.uuid4())})[1] is None
+    assert not stored_file(tmp_path).exists()
 
 
 def test_guid_from_itu2(tmp_path, monkeypatch):
@@ -135,10 +165,175 @@ def test_guid_from_itu2(tmp_path, monkeypatch):
     assert load(tmp_path, {}).guid == uuid.UUID(int=1)
 
 
+def test_loading_stores_nothing(tmp_path):
+    load(tmp_path, {})
+    assert not stored_file(tmp_path).exists()
+
+
 def test_generated_guid_is_kept(tmp_path):
-    first = load(tmp_path, {}).guid
-    assert load(tmp_path, {}).guid == first
-    assert (tmp_path / "state" / config.consts.STATE_GUID).read_text().strip() == str(first)
+    first, replaced = start(tmp_path, {})
+    assert replaced is None
+    assert load(tmp_path, {}).guid == first.guid
+    assert stored_file(tmp_path).read_text().strip() == str(first.guid)
+
+
+def test_itu2_guid_is_kept_after_itu2_is_removed(tmp_path, monkeypatch):
+    """The camera stays paired with the GUID announced while ITU2 was installed."""
+    monkeypatch.setattr(config, "_itu2_guid", lambda: uuid.UUID(int=1))
+    start(tmp_path, {})
+    monkeypatch.setattr(config, "_itu2_guid", lambda: None)  # ITU2 or its preferences removed
+    assert load(tmp_path, {}).guid == uuid.UUID(int=1)
+    assert [p.name for p in (tmp_path / "state").iterdir()] == [config.consts.STATE_GUID]  # no temporary file left
+
+
+def test_itu2_guid_replaces_a_generated_one(tmp_path, monkeypatch):
+    """If ITU2 is installed after a GUID was generated, Cannonball announces and stores ITU2's GUID."""
+    generated = start(tmp_path, {})[0].guid
+    monkeypatch.setattr(config, "_itu2_guid", lambda: uuid.UUID(int=1))
+    cfg, replaced = start(tmp_path, {})
+    assert (cfg.guid, replaced) == (uuid.UUID(int=1), generated)
+    assert start(tmp_path, {})[1] is None
+    monkeypatch.setattr(config, "_itu2_guid", lambda: None)
+    assert load(tmp_path, {}).guid == uuid.UUID(int=1)
+
+
+@pytest.mark.parametrize("damaged", [b"", b"not a guid\n", b"\xff\xfe\x00"])
+def test_damaged_stored_guid_is_replaced(tmp_path, damaged):
+    stored = stored_file(tmp_path)
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(damaged)
+    cfg, replaced = start(tmp_path, {})
+    assert replaced is None
+    assert stored.read_text().strip() == str(cfg.guid)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_unreadable_stored_guid_is_not_replaced(tmp_path):
+    paired = start(tmp_path, {})[0].guid
+    stored = stored_file(tmp_path)
+    stored.chmod(0)
+    try:
+        with pytest.raises(config.ConfigError, match="Permission denied"):
+            load(tmp_path, {})
+    finally:
+        stored.chmod(0o644)
+    assert stored.read_text().strip() == str(paired)
+
+
+def test_interrupted_write_keeps_the_stored_guid(tmp_path, monkeypatch):
+    generated = start(tmp_path, {})[0].guid
+    with monkeypatch.context() as m:
+        m.setattr(config, "_itu2_guid", lambda: uuid.UUID(int=1))
+        cfg = load(tmp_path, {})
+        m.setattr(disk, "flush_to_disk", lambda fd: (_ for _ in ()).throw(OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))))
+        with pytest.raises(OSError):
+            config.store_guid(cfg)
+    assert load(tmp_path, {}).guid == generated
+    assert [p.name for p in (tmp_path / "state").iterdir()] == [config.consts.STATE_GUID]
+
+
+def test_stored_guid_is_flushed_before_it_is_used(tmp_path, monkeypatch):
+    flushed = []
+    real = disk.flush_to_disk
+
+    def recording(fd):  # what was on disk: the file's size and its folder's names, or a folder's names
+        st = os.fstat(fd)
+        names = set(os.listdir(tmp_path / "state"))
+        flushed.append((st.st_size, names) if stat.S_ISREG(st.st_mode) else names)
+        real(fd)
+
+    monkeypatch.setattr(disk, "flush_to_disk", recording)
+    guid = start(tmp_path, {})[0].guid
+    temporary = config.consts.PARTIAL_NAME.format(name=config.consts.STATE_GUID)
+    assert flushed == [(len(f"{guid}\n"), {temporary}), {config.consts.STATE_GUID}]  # data before the rename
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_unchanged_guid_is_not_rewritten(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "_itu2_guid", lambda: uuid.UUID(int=1))
+    start(tmp_path, {})
+    state = tmp_path / "state"
+    state.chmod(0o555)
+    try:
+        assert start(tmp_path, {})[1] is None
+    finally:
+        state.chmod(0o755)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_unreadable_stored_guid_is_kept_when_itu2_is_present(tmp_path, monkeypatch):
+    from cannonball.__main__ import keep_guid
+
+    paired = start(tmp_path, {})[0].guid
+    monkeypatch.setattr(config, "_itu2_guid", lambda: uuid.UUID(int=1))
+    cfg = load(tmp_path, {})
+    stored = stored_file(tmp_path)
+    stored.chmod(0)
+    try:
+        with pytest.raises(config.ConfigError, match="cannot read or keep the pairing GUID: Permission denied"):
+            keep_guid(cfg)
+    finally:
+        stored.chmod(0o644)
+    assert stored.read_text().strip() == str(paired)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        *(plistlib.dumps({config.consts.ITU2_GUID_KEY: value}) for value in ("a string", 16, b"short")),
+        plistlib.dumps(["not a dict"]),
+        b"not a plist",
+        b"<?xml version='1.0'?><plist><dict><key>a</key>",  # cut short
+        b"<plist><key>a</key></plist>",
+        None,  # no file
+    ],
+)
+def test_unusable_itu2_prefs_are_ignored(tmp_path, monkeypatch, content):
+    prefs = tmp_path / "itu2.plist"
+    if content is not None:
+        prefs.write_bytes(content)
+    monkeypatch.undo()  # the real _itu2_guid
+    monkeypatch.setattr(config.consts, "ITU2_PREFS", str(prefs))
+    assert config._itu2_guid() is None
+
+
+def test_itu2_guid_is_read(tmp_path, monkeypatch):
+    prefs = tmp_path / "itu2.plist"
+    prefs.write_bytes(plistlib.dumps({config.consts.ITU2_GUID_KEY: uuid.UUID(int=1).bytes}))
+    monkeypatch.undo()
+    monkeypatch.setattr(config.consts, "ITU2_PREFS", str(prefs))
+    assert config._itu2_guid() == uuid.UUID(int=1)
+
+
+def test_replaced_guid_is_logged(tmp_path, monkeypatch, fresh_logging):
+    from cannonball.__main__ import arguments, supervisor
+
+    log = tmp_path / "cannonball.log"
+    generated = start(tmp_path, {"log_file": str(log)})[0].guid
+    sup, listener = supervisor(arguments(["-c", str(tmp_path / "config.toml")]))
+    listener.stop()
+    assert "pairing GUID changed" not in log.read_text()
+    fresh_logging()
+    monkeypatch.setattr(config, "_itu2_guid", lambda: uuid.UUID(int=1))
+    sup, listener = supervisor(arguments(["-c", str(tmp_path / "config.toml")]))
+    listener.stop()
+    assert f"pairing GUID changed from {generated}" in log.read_text()
+    assert stored_file(tmp_path).read_text().strip() == str(uuid.UUID(int=1))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_guid_that_cannot_be_kept_is_a_config_error(tmp_path, fresh_logging):
+    from cannonball.__main__ import arguments, supervisor
+
+    load(tmp_path, {"log_file": ""})
+    state = tmp_path / "state"
+    state.mkdir()
+    state.chmod(0o555)
+    try:
+        with pytest.raises(config.ConfigError, match=re.escape(f"{state / config.consts.STATE_GUID}: cannot read or keep the pairing GUID")):
+            supervisor(arguments(["-c", str(tmp_path / "config.toml")]))
+    finally:
+        state.chmod(0o755)
 
 
 def test_log_file(tmp_path):

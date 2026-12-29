@@ -1,7 +1,7 @@
 """Fixed values. Settings a user may change live in defaults.toml."""
 
 MIB = 1024 * 1024
-PARTIAL_NAME = ".{name}.cannonball"  # an image while it downloads, next to where it goes
+PARTIAL_NAME = ".{name}.cannonball"  # a file while it is written, next to where it goes
 
 APP_NAME = "Cannonball"
 PACKAGE = "cannonball"

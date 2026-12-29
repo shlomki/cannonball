@@ -36,7 +36,9 @@ With Cannonball running, on the camera: **Wireless settings > Wi-Fi function >
 Auto send images to computer > Auto send: Enable**, then pick your network and
 this computer. Switch the camera off and on; from then on it sends new photos
 each time it is switched on. A pairing made with Canon's utility on this Mac
-works as is.
+works as is. It keeps working after you remove Canon's utility if Cannonball
+ran at least once while the utility was installed. If the camera stops
+connecting and the log says "pairing GUID changed", pair the camera again.
 
 ## Configure
 

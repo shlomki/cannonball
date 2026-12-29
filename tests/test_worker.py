@@ -17,7 +17,7 @@ import pytest
 from conftest import CHUNK, GUID, images
 from fakecam import FakeCamera, Image
 
-from cannonball import canon, consts, worker
+from cannonball import canon, consts, disk, worker
 from cannonball.ptpip import ProtocolError
 from cannonball.status import Event, Progress
 from cannonball.worker import Session
@@ -389,14 +389,14 @@ def test_subfolder_cannot_leave_the_download_folder(cfg_for):
 
 def test_file_and_folder_are_flushed_before_the_ack(cfg_for, monkeypatch):
     flushed = {}  # (device, inode) -> what was on disk: a file's size or a folder's names
-    real = worker.flush_to_disk
+    real = disk.flush_to_disk
 
     def recording(fd):
         st = os.fstat(fd)
         flushed[st.st_dev, st.st_ino] = set(os.listdir(fd)) if stat.S_ISDIR(st.st_mode) else st.st_size
         real(fd)
 
-    monkeypatch.setattr(worker, "flush_to_disk", recording)
+    monkeypatch.setattr(disk, "flush_to_disk", recording)
     imgs = images(5000)
     with FakeCamera(GUID, imgs) as cam:
         cfg = cfg_for(cam.port)

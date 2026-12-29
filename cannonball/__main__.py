@@ -275,6 +275,19 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+def keep_guid(cfg: config.Config) -> None:
+    """Store the pairing GUID once logging works, so a stored GUID that is replaced is logged."""
+    try:
+        replaced = config.store_guid(cfg)
+    except OSError as e:
+        raise config.guid_error(cfg.state_dir, e) from e
+    if replaced:
+        log.warning(
+            "pairing GUID changed from %s to Canon Image Transfer Utility 2's; a camera paired with the old one must be paired again",
+            replaced,
+        )
+
+
 def supervisor(args: argparse.Namespace) -> tuple[Supervisor, logging.handlers.QueueListener]:
     cfg = config.load(args.config)
     try:
@@ -282,6 +295,11 @@ def supervisor(args: argparse.Namespace) -> tuple[Supervisor, logging.handlers.Q
     except OSError as e:
         raise config.ConfigError(f"{cfg.path or config.DEFAULT_PATH}: log_file {cfg.log_file}: {e.strerror}") from e
     log.debug("config: %s", cfg)
+    try:
+        keep_guid(cfg)
+    except BaseException:
+        listener.stop()
+        raise
     return Supervisor(cfg, queue, args.once), listener
 
 

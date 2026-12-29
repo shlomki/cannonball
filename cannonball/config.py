@@ -15,7 +15,7 @@ from pathlib import Path, PurePath
 
 import ifaddr
 
-from . import consts, ptpip
+from . import consts, disk, ptpip
 
 DEFAULTS = Path(__file__).with_name("defaults.toml")
 DEFAULT_PATH = Path(consts.CONFIG_PATH).expanduser()
@@ -105,6 +105,7 @@ class Config:
     timing: Timing
     ping_misses: int
     path: Path | None = None  # the user's file, if there is one
+    guid_configured: bool = False  # guid comes from the config file, so it is not stored
 
 
 def _path(value) -> Path:
@@ -115,21 +116,44 @@ def _itu2_guid() -> uuid.UUID | None:
     """The GUID Canon Image Transfer Utility 2 paired the camera with, if any."""
     try:
         with _path(consts.ITU2_PREFS).open("rb") as f:
-            return uuid.UUID(bytes=bytes(plistlib.load(f)[consts.ITU2_GUID_KEY]))
-    except (OSError, KeyError, ValueError, plistlib.InvalidFileException):
+            value = plistlib.load(f)[consts.ITU2_GUID_KEY]
+    except Exception:  # noqa: BLE001 - another app's file: plistlib raises many errors for a damaged one
         return None
+    return uuid.UUID(bytes=value) if isinstance(value, bytes) and len(value) == 16 else None
 
 
-def _stored_guid(state_dir: Path) -> uuid.UUID:
-    """A GUID of our own, created on first run and kept in state_dir."""
-    path = state_dir / consts.STATE_GUID
+def _stored_guid(state_dir: Path) -> uuid.UUID | None:
+    """The GUID kept in state_dir, or None if there is none or the file is damaged.
+
+    Any other read error is a ConfigError, so an unreadable GUID is never replaced.
+    """
     try:
-        return uuid.UUID(path.read_text().strip())
-    except (OSError, ValueError):
-        guid = uuid.uuid4()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{guid}\n")
-        return guid
+        return uuid.UUID((state_dir / consts.STATE_GUID).read_text().strip())
+    except (FileNotFoundError, ValueError):
+        return None
+    except OSError as e:
+        raise guid_error(state_dir, e) from e
+
+
+def guid_error(state_dir: Path, e: OSError) -> ConfigError:
+    """The error for a pairing GUID that cannot be read or kept."""
+    return ConfigError(f"{state_dir / consts.STATE_GUID}: cannot read or keep the pairing GUID: {e.strerror}")
+
+
+def store_guid(cfg: "Config") -> uuid.UUID | None:
+    """Keep cfg.guid in state_dir, so the camera stays paired after ITU2 or its
+    preferences are removed, and return the stored GUID it replaces, if any.
+
+    A guid from the config file is not stored. Raises ConfigError if the stored GUID
+    cannot be read, and OSError if the GUID cannot be written.
+    """
+    if cfg.guid_configured:
+        return None
+    stored = _stored_guid(cfg.state_dir)
+    if stored == cfg.guid:
+        return None
+    disk.replace_text(cfg.state_dir / consts.STATE_GUID, f"{cfg.guid}\n")
+    return stored
 
 
 def _merge(base: dict, override: dict, where: str = "") -> dict:
@@ -225,7 +249,8 @@ def load(path: Path | None = None) -> Config:
         download.folder(datetime.now())
         state_dir = _path(raw["state_dir"])
         networks = Networks(tuple(ipaddress.IPv4Network(n) for n in raw["networks"]))
-        guid = uuid.UUID(raw["guid"]) if raw["guid"] else _itu2_guid() or _stored_guid(state_dir)
+        # ITU2's GUID while its preferences exist, so a pairing made with ITU2 works as is.
+        guid = uuid.UUID(raw["guid"]) if raw["guid"] else _itu2_guid() or _stored_guid(state_dir) or uuid.uuid4()
         log_level = raw["log_level"].upper()
         if log_level not in logging.getLevelNamesMapping():
             raise ValueError(f"log_level must be one of {', '.join(logging.getLevelNamesMapping())}, not {raw['log_level']!r}")
@@ -237,6 +262,7 @@ def load(path: Path | None = None) -> Config:
         networks=networks,
         name=raw["name"] or socket.gethostname().split(".")[0],
         guid=guid,
+        guid_configured=bool(raw["guid"]),
         advertise=raw["advertise"],
         port=raw["port"],
         announce_port=raw["announce_port"],

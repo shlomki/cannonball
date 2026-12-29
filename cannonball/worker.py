@@ -14,8 +14,6 @@ camera is untrusted: its file names never choose where a file is written.
 """
 
 import errno
-import fcntl
-import functools
 import logging
 import logging.handlers
 import os
@@ -26,7 +24,7 @@ from datetime import datetime
 from fnmatch import fnmatch
 from pathlib import Path
 
-from . import canon, consts
+from . import canon, consts, disk
 from .canon import RC_OK
 from .config import Config
 from .ptpip import Client, ProtocolError
@@ -40,9 +38,6 @@ NO_CAMERA = 3  # never got a session within connect_window
 FAILED = 4  # session broke part way; retry
 NO_SPACE = 5  # the disk is full; retry after consts.NO_SPACE_RETRY
 
-# errno values with which fcntl(F_FULLFSYNC) or fsync() reports that the file system does not support the call.
-UNSUPPORTED = {errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY, errno.EINVAL}
-
 
 class SessionError(Exception):
     pass
@@ -50,30 +45,6 @@ class SessionError(Exception):
 
 class NoSpace(SessionError):
     """The download folder's disk is too full; the image waits on the camera."""
-
-
-def flush_to_disk(fd: int) -> None:
-    """Make a file's (or folder's) data survive a power loss. On macOS, fsync()
-    leaves it in the drive's cache and F_FULLFSYNC does not (fsync(2)); network
-    file systems refuse F_FULLFSYNC, and some refuse to sync a folder at all."""
-    if sys.platform == "darwin":
-        try:
-            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
-            return
-        except OSError as e:
-            if e.errno not in UNSUPPORTED:
-                raise
-    try:
-        os.fsync(fd)
-    except OSError as e:
-        if e.errno not in UNSUPPORTED:
-            raise
-        _warn_unflushed(e.strerror)  # once per session
-
-
-@functools.cache
-def _warn_unflushed(reason: str) -> None:
-    log.warning("the file system cannot flush to disk (%s); saving without a flush", reason)
 
 
 def set_times(fd: int, when: datetime) -> None:
@@ -205,17 +176,13 @@ class Session:
             try:
                 self.receive(handle, size, f, dest.name)
                 set_times(f.fileno(), when)
-                flush_to_disk(f.fileno())
+                disk.flush_to_disk(f.fileno())
                 part.replace(dest)
             except BaseException:
                 part.unlink(missing_ok=True)
                 raise
         record.unlink(missing_ok=True)
-        folder = os.open(dest.parent, os.O_RDONLY)
-        try:
-            flush_to_disk(folder)  # the rename itself
-        finally:
-            os.close(folder)
+        disk.flush_folder(dest.parent)  # the rename itself
         log.info("saved %s (%.1f MiB in %.1fs)", dest, size / consts.MIB, time.monotonic() - started)
 
     def receive(self, handle: int, size: int, f, name: str) -> None:

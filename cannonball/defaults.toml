@@ -14,8 +14,9 @@ networks = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]
 # Name the camera shows for this computer. Empty: the hostname.
 name = ""
 
-# Pairing ID. Empty: the one Canon Image Transfer Utility 2 used on this Mac,
-# if any, otherwise one generated on first run and kept in state_dir.
+# Pairing ID. Empty: the one Canon Image Transfer Utility 2 uses on this Mac,
+# if any, otherwise one generated on first run. Cannonball keeps it in
+# state_dir, so the camera stays paired after you remove Canon's utility.
 guid = ""
 
 # Announce this computer to cameras. Turn off only while Canon's utility runs.
