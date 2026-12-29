@@ -257,6 +257,15 @@ class Session:
             self.beat()
             self.notify(Progress(Event.CONNECTED))
 
+            request = canon.pairing_request(events)
+            if request is not None:
+                # ITU2 pairs with the setup and then the finish, without polling
+                # (epsimatic PROTOCOL.md section 6.1).
+                log.info("%s: the camera asks to pair (0x%04X state %d); completing the pairing",
+                         self.host, canon.REQUEST_AUTO_SEND, request)
+                self.finish(0)
+                return OK
+
             count = 0
             idle_since = time.monotonic()
             while True:
@@ -274,13 +283,17 @@ class Session:
                 self.log_data(canon.GET_EVENT, events)
 
             log.info("%s: nothing more to send; %s received", self.host, images(count))
-            self.notify(Progress(Event.FINISHED, count=count))
-            for code, params in canon.FINISH:  # sent in full whatever the response codes
-                rc, _, _ = c.op(code, *params)
-                log.debug("finish 0x%04X -> 0x%04X", code, rc)
+            self.finish(count)
             return OK
         finally:
             c.close()
+
+    def finish(self, count: int) -> None:
+        """Report the session done with *count* images and end it as ITU2 does."""
+        self.notify(Progress(Event.FINISHED, count=count))
+        for code, params in canon.FINISH:  # sent in full whatever the response codes
+            rc, _, _ = self.c.op(code, *params)
+            log.debug("finish 0x%04X -> 0x%04X", code, rc)
 
 
 def main(cfg: Config, host: str, heartbeat, log_queue, events) -> None:

@@ -53,6 +53,10 @@ FINISH = [
 ]
 
 OBJECT_RECORD = 0xC1AB  # an image the camera wants to send
+# RequestAutoSendImages (libgphoto2 ptp.h). Its body is a u32 state; an EOS 90D sends
+# AUTO_SENDING with the images it offers and AUTO_SEND_DONE once it has sent its last one.
+REQUEST_AUTO_SEND = 0xC1B1
+AUTO_SENDING, AUTO_SEND_DONE = 2, 3
 PROPERTY_RECORDS = {0xC189, 0xC18A}  # property values and their allowed values
 RECORD_LOG_BYTES = 64
 
@@ -113,6 +117,21 @@ def objects(data: bytes) -> list[ObjectRecord]:
         path = body[24:].split(b"\0")[0].decode("latin-1")
         out.append(ObjectRecord(handle, size, path, fmt))
     return out
+
+
+def pairing_request(data: bytes) -> int | None:
+    """The 0xC1B1 state with which a session's first GetEvent data asks to pair, or None.
+
+    It asks when it offers no image and its last 0xC1B1 state is neither of the two
+    a sending camera uses. An EOS R being paired was reported to send 0xC1B1 and no
+    image (thomergil/cannonball#3); which state it sends is not known.
+    """
+    if objects(data):
+        return None
+    states = [struct.unpack_from("<I", body)[0] for kind, body in events(data) if kind == REQUEST_AUTO_SEND and len(body) >= 4]
+    if not states or states[-1] in (AUTO_SENDING, AUTO_SEND_DONE):
+        return None
+    return states[-1]
 
 
 def _string(data: bytes, pos: int) -> tuple[str, int]:

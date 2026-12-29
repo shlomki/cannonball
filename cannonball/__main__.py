@@ -109,6 +109,7 @@ class Supervisor:
 
     def announce(self) -> None:
         if self.discovery and self.cfg.advertise:
+            log.debug("announcing %r", self.cfg.name)
             self.discovery.announce()
             self.last_announce = time.monotonic()
 

@@ -87,6 +87,8 @@ class FakeCamera:
         raw_on: dict[int, bytes] | None = None,  # opcode -> bytes sent instead of a response
         short_reads: bool = False,  # answer reads with half the bytes asked for
         first_read_wait: float = 0.0,  # seconds before answering a session's first read, as the 90D after shooting
+        request_auto_send: int | None = None,  # body of a 0xC1B1 record in each session's first GetEvent table
+        first_offer: int = 1,  # offer images from a session's n-th GetEvent on
         seed: int = 0,
     ):
         self.paired = paired
@@ -98,6 +100,8 @@ class FakeCamera:
         self.packet_size = packet_size
         self.fragment = fragment
         self.interleave_events = interleave_events
+        self.request_auto_send = request_auto_send
+        self.first_offer = first_offer
         self.probe = probe
         self.drop_after = drop_after
         self.hang_on = hang_on
@@ -240,7 +244,7 @@ class FakeCamera:
             self.errors.append(f"version {version.hex()}")
         self._send(conn, pkt(INIT_COMMAND_ACK, struct.pack("<I", 1) + CAMERA_GUID.bytes + (self.name + "\0").encode("utf-16le") + version))
         self.sessions += 1
-        session = {"first_event": True, "offered": None, "stream": {}, "closed": False, "tid": 0}
+        session = {"first_event": True, "events": 0, "offered": None, "stream": {}, "closed": False, "tid": 0}
         if self.probe:
             self._send(conn, pkt(PROBE_REQUEST))
         while True:
@@ -292,12 +296,15 @@ class FakeCamera:
             if session["closed"]:
                 return self._respond(conn, tid, GENERAL_ERROR)
             records = b""
+            session["events"] += 1
             if session["first_event"]:
                 session["first_event"] = False
                 for prop in (0xD1A6, 0xD169, 0xD16A):
                     records += struct.pack("<IIII", 16, 0xC189, prop, 1)
                 records += struct.pack("<III", 12, 0xC1A4, STORAGE)
-            if session["offered"] is None and self.pending:
+                if self.request_auto_send is not None:
+                    records += struct.pack("<III", 12, 0xC1B1, self.request_auto_send)
+            if session["offered"] is None and self.pending and session["events"] >= self.first_offer:
                 img = self.pending[0]
                 session["offered"] = img.handle
                 body = struct.pack("<6I", img.handle, img.format, 0x20, img.reported_size, 0, img.handle - 2)

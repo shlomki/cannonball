@@ -4,7 +4,7 @@
 > and add a History entry under .architecture/history/. Intent is nonbinding.
 
 Product: receive Canon EOS "Auto send images to computer" Wi-Fi transfers, save to a folder. macOS menu bar app + Linux systemd user service. MIT. Tested on EOS 90D only.
-Owner priorities, in order: robustness with default settings and no user setup > radical simplicity > speed of detection (seconds) > transfer optimizations. Claims stay modest; sources credited (README "Sources").
+Owner priorities, in order: robustness with default settings and no user setup > radical simplicity > speed of detection (seconds) > transfer optimizations. Desktop install needs no configuration; advanced deployments (Docker) may need configuration but must not change desktop defaults (owner 2026-12-29). Claims stay modest; sources credited (README "Sources").
 
 ## Parts
 - **config** (`cannonball/config.py`, `defaults.toml`, `consts.py`) — load `defaults.toml` overridden key by key by `~/.config/cannonball/config.toml`; derive and store the pairing GUID and paths; list retired settings; fixed identifiers in `consts.py`.
@@ -42,19 +42,21 @@ App: `ConfigError` → line in `config.macos_log()` + one alert naming the probl
 - Event connection: kept open, Probe_Request answered on both connections, Data packets limited to `MAX_CONTROL`; events unused (Canon reports via GetEvent). `camera_name` passes `printable()`.
 - Client override: `worker.Session.client_class` (tests set it to the reference client).
 
-### worker → canon · v2 · function
-Op constants and sequences `SETUP`, `BEFORE_FIRST_READ`, `FINISH`; `events(data) -> Iterator[(kind, body)]`; `file_name(handle, *candidates) -> str` (first candidate whose last component matches `FILE_NAME` with an extension in `MEDIA_EXTENSIONS`, else `IMG_<handle>`; never a leading dot/dash or path); `objects(data) -> [ObjectRecord(handle,size,path,format)]` (0xC1AB only); `object_info(data) -> ObjectInfo | None`; `capture_time(str) -> datetime | None`. Parsers never raise on malformed input.
+### worker → canon · v3 · function
+Op constants and sequences `SETUP`, `BEFORE_FIRST_READ`, `FINISH`; `REQUEST_AUTO_SEND` (0xC1B1), `AUTO_SENDING, AUTO_SEND_DONE = 2, 3`; `pairing_request(data) -> int | None` (last well-formed u32 0xC1B1 state when `objects(data)` is empty and that state ∉ {2, 3}; else None); `events(data) -> Iterator[(kind, body)]`; `file_name(handle, *candidates) -> str` (first candidate whose last component matches `FILE_NAME` with an extension in `MEDIA_EXTENSIONS`, else `IMG_<handle>`; never a leading dot/dash or path); `objects(data) -> [ObjectRecord(handle,size,path,format)]` (0xC1AB only); `object_info(data) -> ObjectInfo | None`; `capture_time(str) -> datetime | None`. Parsers never raise on malformed input.
 
-Camera session (wire contract, pinned by `tests/golden/`):
+Camera session (wire contract, pinned by `tests/golden/` and exact-ops tests in `tests/test_worker.py`):
 ```
 connect (Init_Command GUID+name, Init_Event) within connect_window
 OpenSession 0x1002[0x41] + SETUP, all sent before checking rc; any non-OK → FAILED
+pairing_request(first GetEvent) not None → log INFO state, finish(0), OK; no polling
 loop: per 0xC1AB record: 0x9170 info → (first read only) BEFORE_FIRST_READ
       → 0x9174[h, off, chunk, 0, 0] from off=0, each followed by 0x9102, 0x91E9 progress
       → flush .<name>.cannonball, rename, flush folder → 0x91F0[h] → 0x9177[h, 0]
       no record: sleep event_poll; stop after idle_timeout; 0x9116 GetEvent
-FINISH (0x916D[0], 0x9115[0], 0x9114[0], CloseSession), all sent regardless of rc
+finish(count): FINISHED{count}, then FINISH (0x916D[0], 0x9115[0], 0x9114[0], CloseSession), all sent regardless of rc
 ```
+`Session.finish` is the only code that ends a session; both paths call it.
 
 ### supervisor → lan · v1 · function
 `lan.current() -> Lan(interfaces: dict[if_index, ipv4], networks: tuple[IPv4Network, ...])`, compared by value. Hardware: macOS `SCNetworkInterfaceCopyAll`; Linux sysfs `device` or a hardware `lower_*` link. Every interface counts only when sysfs is absent or has no device-backed entry at all. Excludes loopback, 169.254/16, IPv6, prefix outside `MIN_PREFIX`..`MAX_PREFIX` (/8../30; a /31 or /32 failover address would be announced instead of the interface's real one). `addr in lan` (str) False outside, and for a subnet's network/broadcast address. Never raises: read failure → last good `Lan` (initially empty), warning once per error kind; never every interface. `lan` imports no `cannonball` module.
@@ -65,6 +67,8 @@ FINISH (0x916D[0], 0x9115[0], 0x9114[0], CloseSession), all sent regardless of r
 `Discovery.start(local: Lan)` (stores `self.lan`, then backend `_start` on `self.lan.interfaces`), `.announce()` (re-publish; camera opens PTP/IP only after hearing an announcement), `.alive(local) -> bool` (False when the backend failed, `local != self.lan`, or `LOCAL_NETWORK_RECHECK` after a Mac refusal → `Supervisor.check_discovery` calls `.restart(local)` = close + start, at most every `DISCOVERY_RETRY`, errors logged; it also does the first start; announcing follows on the next idle tick), `.close()`, `.denied() -> bool` (Mac: from a Local Network refusal until a browse started after it runs `LOCAL_NETWORK_RECHECK` unrefused; kept across restarts, so the menu bar's `blocked()` does not flicker between a refusal and the restarted browse's; the backend is unhealthy `LOCAL_NETWORK_RECHECK` after its own browse is refused).
 `on_camera` called from a discovery thread only for records whose `tid.canon.com` == our GUID and whose address is in `self.lan`.
 Avahi exception: `avahi-publish-service` publishes where avahi-daemon is configured to; browse results are still filtered by `self.lan` (stated in README).
+Logs (remote problem reports depend on them): each backend has `RESPONDER: str`; every `start()` logs INFO `mDNS through <RESPONDER>` and `local network: <subnets>, on <ifname ip>, ...`; every received mDNS record logged at DEBUG with full TXT (`%r`) before filtering; supervisor DEBUG `announcing`.
+- GAP: `ZeroconfDiscovery` registers every local-network interface IP in one ServiceInfo, and python-zeroconf answers with all of them on every interface, so a computer with two hardware interfaces on different subnets announces both addresses on each. Target: each interface announces only its own address.
 
 ### discovery(Mac) → dnssd · v2 · function
 `Service(on_denied)`; `.failed: Event` (mDNSResponder lost or service thread raised → recreate); `.close()` releases refs and the wake pipe, also after the thread died. At most `DNSSD_MAX_RESOLVES` resolves in flight. `Registration(service, name, port, txt, if_indexes).start()/.stop()`. `Browser(service, if_indexes, on_found(address, txt)).start()`. All DNS-SD calls run on the service thread via `Service.call`; `kDNSServiceErr_PolicyDenied (-65570)` → `on_denied`, not fatal.
@@ -85,7 +89,7 @@ Files: `state_dir/{guid,hosts.json,local-network-alert-shown,retired-settings-su
 ## Rules
 - **ack-after-durable-save** *(error)* — `0x91F0`/`0x9177` for a handle are sent only after its file is flushed (`disk.flush_to_disk`), renamed into place and its folder flushed, or an identical-size file already exists; size ≤ 0 is never saved or acked. _Check: `worker.Session.transfer`; `tests/test_worker.py`._ _History: 2026-11-19-canon-session-protocol, 2026-12-29-pairing-guid._
 - **restart-image-from-zero** *(error)* — every image download starts at offset 0 into a newly created temp file; no resume across sessions or connections. _Check: `worker.Session.download`; fakecam never answers a first read at offset ≠ 0._ _History: 2026-11-19-canon-session-protocol._
-- **wire-matches-golden** *(error)* — bytes sent on both PTP/IP connections equal `tests/golden/*` and the pinned reference client; a deliberate sequence change needs a real-camera check, re-recorded golden files and a History entry. _Check: `pytest tests/test_golden.py tests/test_differential.py`._ _History: 2026-11-19-canon-session-protocol, 2026-11-20-mit-rewrite-verification._
+- **wire-matches-golden** *(error)* — bytes sent on both PTP/IP connections equal `tests/golden/*` and the pinned reference client; a deliberate change to a recorded sequence needs a real-camera check, re-recorded golden files and a History entry; a new branch (no recording possible: golden files record the retired stack) needs an exact-ops test in `tests/test_worker.py`, a real-camera check and a History entry. _Check: `pytest tests/test_golden.py tests/test_differential.py tests/test_worker.py`._ _History: 2026-11-19-canon-session-protocol, 2026-11-20-mit-rewrite-verification._
 - **no-gpl-code** *(error)* — no GPL-licensed code in the tree; the reference client is fetched at pinned URL+SHA-256 into gitignored `tests/.reference/`. _Check: `.gitignore`; grep for vendored sources; `REF_SHA256` in `tests/test_differential.py`._ _History: 2026-11-20-mit-rewrite-verification._
 - **worker-isolation** *(error)* — PTP/IP traffic happens only in the spawned worker process; supervisor/menubar reach the worker only via `worker.main` as process target and its exit-code constants, never import or call `ptpip`/`canon`; one worker at a time. _Check: grep `ptpip`/`canon`/`Session` in `__main__.py`, `menubar.py`._ _History: 2026-11-19-canon-session-protocol._
 - **no-camera-port-probes** *(error)* — reachability is ICMP ping only; TCP to the camera port only via `ptpip.Client` in the worker. _Check: grep `create_connection`/`socket(` outside `ptpip.py`, `localnet.py`, `dnssd.py`._ _History: 2026-11-19-canon-session-protocol._
@@ -104,5 +108,6 @@ Files: `state_dir/{guid,hosts.json,local-network-alert-shown,retired-settings-su
 - **no-upward-dependency** *(error)* — `ptpip`, `canon`, `lan` import no other `cannonball` module; `worker` imports none of `__main__`, `discovery`, `menubar`; only `menubar` imports `__main__`. _Check: grep `from \.` in `cannonball/`._
 
 ## Intent
-- **send-queue size ("Transferring X/Y")** — owner wants X/Y; today menu shows "Transferring N" (received + current). Camera offers one image at a time and has not been seen to state a queue size; 0xC1B1 is not a count. Delta: worker logs non-property GetEvent records at DEBUG (`Session.log_data`) to find it; nothing decoded yet. Do not use card listings: their count is every image on the card, not the send queue. _History: 2026-11-19-canon-session-protocol._
-- **other EOS models** — README invites reports; only the 90D verified (protocol trace source: EOS 250D). Delta: no model-specific code paths exist.
+- **send-queue size ("Transferring X/Y")** — owner wants X/Y; today menu shows "Transferring N" (received + current). Camera offers one image at a time and has not been seen to state a queue size; 0xC1B1 is a send state (2 sending, 3 done), not a count. Delta: worker logs non-property GetEvent records at DEBUG (`Session.log_data`) to find a count; none found yet. Do not use card listings: their count is every image on the card, not the send queue. _History: 2026-11-19-canon-session-protocol._
+- **other EOS models** — README invites reports; only the 90D verified (protocol trace source: EOS 250D). Delta: one camera-model-specific path, the EOS R pairing branch (`canon.pairing_request`), unverified on an EOS R; its 0xC1B1 state is unknown → restrict `pairing_request` to the observed state once the reporter's DEBUG log arrives. _History: 2026-11-19-canon-session-protocol._
+- **Docker deployment** (issue #1) — advanced users only; owner amenable. Delta: absent. Needs `--network host` on a Linux host (the local network is then the host's; docker0 is not hardware, so it is left out) and mounts; no avahi in a container → `ZeroconfDiscovery` always. Docker support must not change desktop defaults. _History: 2026-12-29-docker-deployment._

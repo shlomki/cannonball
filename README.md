@@ -26,6 +26,24 @@ uv tool install cannonball-eos   # or: pipx install cannonball-eos
 cannonball --install-service
 ```
 
+## Network
+
+The camera finds the computer by Bonjour (mDNS, UDP port 5353), so both must be
+on the same local network: mDNS does not cross routers or VLANs, and Wi-Fi
+client isolation blocks it. Cannonball then connects to the camera, on TCP port
+15740 by default (`port`). Its announcement names port 15741 (`announce_port`),
+but nothing listens there, so no firewall needs to open it.
+
+A Linux firewall must let mDNS in. UFW and Fedora Workstation allow it by
+default. If firewalld blocks it, as on Fedora Server, allow it in the zone of
+the interface on the camera's network (Cannonball's log names the interface):
+
+```sh
+firewall-cmd --get-zone-of-interface=<interface>   # "no zone": use firewall-cmd --get-default-zone
+sudo firewall-cmd --permanent --zone=<zone> --add-service=mdns
+sudo firewall-cmd --reload
+```
+
 ## Pair the camera
 
 On the camera: **Wireless settings > Wi-Fi function > Auto send images to
@@ -43,6 +61,13 @@ destination = "~/Pictures"
 ```
 
 Logs: `~/Library/Logs/cannonball.log` (macOS), `~/.local/state/cannonball/cannonball.log` (Linux).
+
+To report a problem, add `log_level = "DEBUG"` at the top of `config.toml`
+(above any `[section]`), restart Cannonball, repeat what went wrong, and attach
+the log. The log names your folders and the devices on your network, and holds
+your pairing ID (the GUID). Anyone on your network who knows the GUID can have
+your camera send its photos to them, so replace it with `<GUID>` before you
+post the log anywhere public.
 
 ## Notes
 
