@@ -87,5 +87,5 @@ def test_remembered_hosts_are_capped_and_configured_ones_kept(cfg_for):
 def test_remembered_hosts_outside_the_networks_are_dropped(cfg_for):
     cfg = cfg_for(hosts=["127.0.0.1", "127.0.0.1"])
     cfg.state_dir.mkdir(parents=True)
-    (cfg.state_dir / consts.STATE_HOSTS).write_text('["192.168.1.5", "127.0.1.1", 7]')
+    (cfg.state_dir / consts.STATE_HOSTS).write_text('["192.168.1.50", "127.0.1.1", 7]')
     assert list(Hosts(cfg)) == ["127.0.0.1", "127.0.1.1"]

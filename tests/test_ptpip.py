@@ -20,10 +20,10 @@ def client(port, **kw):
 
 
 def test_handshake():
-    with FakeCamera(GUID, [], name="EOS90D_FBD69F") as cam:
+    with FakeCamera(GUID, [], name="EOS90D_000001") as cam:
         c = client(cam.port)
         c.connect()
-        assert c.camera_name == "EOS90D_FBD69F"
+        assert c.camera_name == "EOS90D_000001"
         assert c.camera_guid == CAMERA_GUID
         c.close()
     # Init_Command_Request: GUID, name in UTF-16LE with NUL, version 1.0.

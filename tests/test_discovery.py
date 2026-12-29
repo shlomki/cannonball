@@ -11,9 +11,9 @@ from cannonball import consts, discovery
 
 
 def test_computer_txt():
-    txt = discovery.computer_txt("10f875fa-9e40-434f-9569-a379b3ec08fb", "studio")
-    assert txt[consts.COMPUTER_TXT_GUID] == "10F875FA-9E40-434F-9569-A379B3EC08FB"
-    assert txt[consts.COMPUTER_TXT_NAME] == "studio"
+    txt = discovery.computer_txt("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "desk")
+    assert txt[consts.COMPUTER_TXT_GUID] == "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"
+    assert txt[consts.COMPUTER_TXT_NAME] == "desk"
     assert txt["vever.canon.com"] == "0-1801-0101-01-00-00"
 
 
@@ -26,25 +26,25 @@ def found(tmp_path):
 
 def test_only_cameras_paired_with_us(found):
     d, seen = found
-    d.found("192.168.0.204", {consts.CAMERA_TXT_PAIRED_GUID: str(GUID).upper()})
-    d.found("192.168.0.205", {consts.CAMERA_TXT_PAIRED_GUID: str(uuid.uuid4())})
-    d.found("192.168.0.206", {consts.COMPUTER_TXT_GUID: str(GUID)})  # a computer, not a camera
-    assert seen == ["192.168.0.204"]
+    d.found("192.168.0.50", {consts.CAMERA_TXT_PAIRED_GUID: str(GUID).upper()})
+    d.found("192.168.0.51", {consts.CAMERA_TXT_PAIRED_GUID: str(uuid.uuid4())})
+    d.found("192.168.0.52", {consts.COMPUTER_TXT_GUID: str(GUID)})  # a computer, not a camera
+    assert seen == ["192.168.0.50"]
 
 
 def test_only_cameras_on_our_networks(found):
     d, seen = found
     paired = {consts.CAMERA_TXT_PAIRED_GUID: str(GUID).lower()}
-    d.found("96.120.65.25", paired)
+    d.found("198.51.100.25", paired)
     d.found("10.0.0.5", paired)  # private, but not configured here
     d.found("192.168.1.9", paired)
     assert seen == ["192.168.1.9"]
 
 
 def test_avahi_parsable_output():
-    line = '=;eth0;IPv4;EOS90D_FBD69F;_autosendimages._tcp;local;EOS90D.local;192.168.0.204;15740;"tid.canon.com=10F875FA" "mn.canon.com=Canon EOS 90D"\n'
-    assert discovery.AvahiDiscovery.parse(line) == ("192.168.0.204", {"tid.canon.com": "10F875FA", "mn.canon.com": "Canon EOS 90D"})
-    assert discovery.AvahiDiscovery.parse("+;eth0;IPv4;EOS90D_FBD69F;_autosendimages._tcp;local\n") is None
+    line = '=;eth0;IPv4;EOS90D_000001;_autosendimages._tcp;local;EOS90D.local;192.168.0.50;15740;"tid.canon.com=0A1B2C3D" "mn.canon.com=Canon EOS 90D"\n'
+    assert discovery.AvahiDiscovery.parse(line) == ("192.168.0.50", {"tid.canon.com": "0A1B2C3D", "mn.canon.com": "Canon EOS 90D"})
+    assert discovery.AvahiDiscovery.parse("+;eth0;IPv4;EOS90D_000001;_autosendimages._tcp;local\n") is None
     assert discovery.AvahiDiscovery.parse(line.replace("IPv4", "IPv6")) is None
 
 

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from cannonball import config  # noqa: E402
 from fakecam import Image  # noqa: E402
 
-GUID = uuid.UUID("10f875fa-0000-4000-8000-00000000c0de")
+GUID = uuid.UUID("00000000-0000-4000-8000-00000000c0de")
 CHUNK = 64 * 1024  # small chunks keep the tests fast but exercise the loop
 
 
