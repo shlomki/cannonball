@@ -4,7 +4,8 @@ Cannonball announces itself, browses, and talks to cameras only there. An
 interface counts if the system reports it as hardware (macOS) or as backed by a
 device (Linux), directly or through a bridge, bond, or VLAN on top of one. VPN
 tunnels, Docker and VM networks, and loopback are left out, whatever their
-addresses. Self-assigned link-local addresses (169.254.0.0/16) are left out too.
+addresses. Self-assigned link-local addresses (169.254.0.0/16) are left out too,
+and so are /31 and /32 addresses.
 
 Where hardware cannot be told apart (no sysfs, or a container with its own
 network namespace, where sysfs shows no device at all), every interface counts.
@@ -34,6 +35,9 @@ ABSENT = (FileNotFoundError, NotADirectoryError)
 # No LAN is wider than this; a shorter netmask is a misconfiguration (or a hostile
 # DHCP server) that would put every address, loopback included, "on the network".
 MIN_PREFIX = 8
+# A /31 or /32 address (a point-to-point link or a failover address) has no room for a
+# camera beside this computer, and announcing it would hide the interface's real address.
+MAX_PREFIX = 30
 CF_STRING_ENCODING_UTF8 = 0x08000100  # kCFStringEncodingUTF8 (CFString.h)
 BSD_NAME_BYTES = 64  # room for an interface's BSD name; IFNAMSIZ is 16 (<net/if.h>)
 
@@ -91,7 +95,7 @@ def _read() -> Lan:
             if not isinstance(ip.ip, str):
                 continue  # IPv6: cameras use IPv4
             address = ipaddress.IPv4Interface(f"{ip.ip}/{ip.network_prefix}")
-            if address.ip.is_loopback or address.ip.is_link_local or address.network.prefixlen < MIN_PREFIX:
+            if address.ip.is_loopback or address.ip.is_link_local or not MIN_PREFIX <= address.network.prefixlen <= MAX_PREFIX:
                 continue
             interfaces.setdefault(a.index, ip.ip)
             if address.network not in networks:

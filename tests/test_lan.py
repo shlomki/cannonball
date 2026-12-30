@@ -41,10 +41,11 @@ def test_any_prefix_on_a_hardware_interface(adapters):
         adapter("eth1", 5, "203.0.113.7/24"),  # public addresses
         adapter("en2", 6, "10.8.0.10/23", "10.8.0.11/23"),  # two on one subnet
         adapter("en3", 9, "10.0.0.1/4"),  # a netmask no LAN has
+        adapter("en4", 10, "10.9.0.5/32", "10.9.0.6/31", "10.9.0.20/24"),  # a failover address first
     ]
     local = lan.current()
-    assert local.interfaces == {4: "100.64.12.7", 5: "203.0.113.7", 6: "10.8.0.10"}
-    assert local.networks == tuple(map(ipaddress.IPv4Network, ["100.64.0.0/10", "203.0.113.0/24", "10.8.0.0/23"]))
+    assert local.interfaces == {4: "100.64.12.7", 5: "203.0.113.7", 6: "10.8.0.10", 10: "10.9.0.20"}
+    assert local.networks == tuple(map(ipaddress.IPv4Network, ["100.64.0.0/10", "203.0.113.0/24", "10.8.0.0/23", "10.9.0.0/24"]))
     assert "100.127.0.1" in local and "10.8.1.200" in local and "203.0.113.250" in local
     assert "10.8.2.1" not in local and "10.0.0.1" not in local and "not an address" not in local
     assert "10.8.0.0" not in local and "10.8.1.255" not in local  # the subnet's network and broadcast addresses

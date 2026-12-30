@@ -84,6 +84,50 @@ def test_mac_round_trip(tmp_path):
         finder.close()
 
 
+class FakeDnssd:
+    """dnssd for MacDiscovery without mDNSResponder; refuse() is a Local Network refusal of the current browse."""
+
+    def __init__(self):
+        self.services = []
+
+    def Service(self, on_denied):
+        service = SimpleNamespace(on_denied=on_denied, failed=threading.Event(), close=lambda: None)
+        self.services.append(service)
+        return service
+
+    def Registration(self, *args):
+        return SimpleNamespace(start=lambda: None, stop=lambda: None)
+
+    def Browser(self, *args):
+        return SimpleNamespace(start=lambda: None)
+
+    def refuse(self):
+        self.services[-1].on_denied()
+
+
+def test_a_refusal_is_kept_while_the_browse_restarts(tmp_path, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(discovery.time, "monotonic", lambda: clock[0])
+    finder = discovery.MacDiscovery(make_config(tmp_path), lambda address, txt: None)
+    finder.dnssd = dnssd = FakeDnssd()
+    local = lan.Lan({4: "10.8.0.61"}, (ipaddress.IPv4Network("10.8.0.0/24"),))
+    finder.start(local)
+    assert not finder.denied()
+    dnssd.refuse()
+    assert finder.denied() and finder.alive(local)
+    clock[0] += consts.LOCAL_NETWORK_RECHECK
+    assert finder.denied() and not finder.alive(local)  # time to ask again
+    finder.restart(local)
+    assert finder.denied() and finder.alive(local)  # the new browse has not answered yet
+    clock[0] += 1
+    dnssd.refuse()
+    clock[0] += consts.LOCAL_NETWORK_RECHECK - 1
+    assert finder.denied()
+    finder.restart(local)
+    clock[0] += consts.LOCAL_NETWORK_RECHECK  # the user allowed access: no refusal this time
+    assert not finder.denied() and finder.alive(local)
+
+
 class Recorder(discovery.Discovery):
     """A backend that only counts starts; healthy unless told otherwise."""
 

@@ -109,17 +109,23 @@ class MacDiscovery(Discovery):
         self.dnssd = dnssd
         self.service = None
         self.registration = None
-        self.denied_at: float | None = None
+        # The last Local Network refusal, kept across restarts: a restarted browse
+        # is refused again only after a moment, and until then access is still missing.
+        self.refused_at: float | None = None
+        self.browse_started = 0.0
 
     def _denied(self) -> None:
-        self.denied_at = time.monotonic()
+        self.refused_at = time.monotonic()
 
     def denied(self) -> bool:
-        return self.denied_at is not None and time.monotonic() - self.denied_at < consts.LOCAL_NETWORK_RECHECK
+        """True from a refusal until a browse started after it has run LOCAL_NETWORK_RECHECK seconds unrefused."""
+        if self.refused_at is None:
+            return False
+        return self.refused_at >= self.browse_started or time.monotonic() - self.browse_started < consts.LOCAL_NETWORK_RECHECK
 
     def _start(self) -> None:
         interfaces = sorted(self.lan.interfaces)
-        self.denied_at = None  # the new browse finds out again
+        self.browse_started = time.monotonic()
         self.service = self.dnssd.Service(self._denied)
         self.registration = self.dnssd.Registration(self.service, self.cfg.name, self.cfg.announce_port, self.txt, interfaces)
         self.dnssd.Browser(self.service, interfaces, self.found).start()
@@ -129,11 +135,12 @@ class MacDiscovery(Discovery):
         self.registration.start()
 
     def _healthy(self) -> bool:
-        """False after a failure, and from LOCAL_NETWORK_RECHECK seconds after a Local Network refusal,
-        so that the caller restarts and the new browse checks access again."""
+        """False after a failure, and LOCAL_NETWORK_RECHECK seconds after this browse was refused
+        Local Network access, so that the caller restarts and the new browse checks access again."""
         if self.service is None or self.service.failed.is_set():
             return False
-        return self.denied_at is None or self.denied()
+        refused = self.refused_at is not None and self.refused_at >= self.browse_started
+        return not (refused and time.monotonic() - self.refused_at >= consts.LOCAL_NETWORK_RECHECK)
 
     def close(self) -> None:
         service, self.service, self.registration = self.service, None, None
