@@ -8,7 +8,9 @@ pytest.importorskip("AppKit")
 if sys.platform != "darwin":
     pytest.skip("macOS menu bar", allow_module_level=True)
 
-from AppKit import NSAlert, NSAlertFirstButtonReturn, NSControlStateValueOff, NSControlStateValueOn  # noqa: E402
+import objc  # noqa: E402
+from AppKit import NSAlert, NSAlertFirstButtonReturn, NSControlStateValueOff, NSControlStateValueOn, NSStatusBar  # noqa: E402
+from Foundation import NSObject  # noqa: E402
 
 from cannonball import config, consts  # noqa: E402
 from cannonball.menubar import TEXT, Icon, describe, icon  # noqa: E402
@@ -59,17 +61,74 @@ def test_show_runs_the_timer_only_for_the_shimmer_and_sets_each_icon_once():
     assert images == ["idle", "f0", "still"]
 
 
+class FakeUpdater(NSObject):
+    """Stands in for SPUStandardUpdaterController: counts checks; checkable unless a check is under way."""
+
+    def init(self):
+        self = objc.super(FakeUpdater, self).init()
+        self.checks, self.busy = 0, False
+        return self
+
+    def updater(self):
+        return self
+
+    def canCheckForUpdates(self):
+        return not self.busy
+
+    def checkForUpdates_(self, _sender):
+        self.checks += 1
+
+
+def test_check_for_updates_is_greyed_out_without_sparkle():
+    from AppKit import NSApplication
+
+    from cannonball import about, updates
+
+    assert not updates.can_check(None)
+    panel = about.AboutPanel.alloc().initWithApplication_updater_(NSApplication.sharedApplication(), None)
+    try:
+        panel.show()
+        assert panel.check.title() == updates.TITLE and not panel.check.isEnabled()
+    finally:
+        panel.window.close()
+
+
+def test_check_for_updates_in_the_menu_and_the_about_window(monkeypatch, tmp_path):
+    from cannonball import menubar, updates
+
+    sparkle = FakeUpdater.alloc().init()
+    monkeypatch.setattr(menubar.updates, "updater", lambda: sparkle)
+    monkeypatch.setattr(menubar.services, "open_at_login", lambda: None)
+    sup = SimpleNamespace(status=SimpleNamespace(snapshot=Snapshot()), discovery=None, hosts=[], run=lambda: None,
+                          cfg=SimpleNamespace(state_dir=tmp_path))
+    bar = menubar.MenuBar.alloc().initWithSupervisor_listener_(sup, None)
+    try:
+        bar.about_(None)
+        line, button = bar.updates_line, bar.about_panel.check
+        assert line.title() == button.title() == updates.TITLE
+        assert line.isEnabled() and button.isEnabled()
+        line.menu().performActionForItemAtIndex_(line.menu().indexOfItem_(line))
+        button.performClick_(None)
+        assert sparkle.checks == 2
+        sparkle.busy = True  # Sparkle is checking already
+        bar.refresh_(None)
+        assert not line.isEnabled() and not button.isEnabled()
+    finally:
+        bar.about_panel.window.close()
+        NSStatusBar.systemStatusBar().removeStatusItem_(bar.item)
+
+
 def test_about_shows_the_version_and_exact_coffee_image(monkeypatch):
     from AppKit import NSApplication, NSImageOnly
 
     from cannonball import __version__, about, consts
 
     app = NSApplication.sharedApplication()
-    panel = about.AboutPanel.alloc().initWithApplication_(app)
+    panel = about.AboutPanel.alloc().initWithApplication_updater_(app, None)
     window = panel.window
     try:
         window.contentView().layoutSubtreeIfNeeded()
-        icon_view, title, version, project, coffee = window.contentView().arrangedSubviews()
+        icon_view, title, version, check, project, coffee = window.contentView().arrangedSubviews()
         assert window.title() == f"About {consts.APP_NAME}"
         assert icon_view.image() == app.applicationIconImage()
         assert title.stringValue() == consts.APP_NAME
@@ -102,7 +161,7 @@ def test_no_updater_outside_the_app(monkeypatch):
     from cannonball import updates
 
     monkeypatch.setattr(updates.objc, "loadBundle", lambda *a, **k: pytest.fail("loaded Sparkle outside the app"))
-    assert updates.updater() is None  # a checkout has no Sparkle; the menu leaves out Check for Updates
+    assert updates.updater() is None  # a checkout has no Sparkle; Check for Updates is greyed out
 
 
 def test_no_updater_when_the_app_lacks_sparkle(monkeypatch, tmp_path, caplog):
@@ -110,7 +169,7 @@ def test_no_updater_when_the_app_lacks_sparkle(monkeypatch, tmp_path, caplog):
 
     monkeypatch.setattr(services, "in_bundle", lambda: True)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "MacOS" / "Cannonball"))
-    assert updates.updater() is None  # the menu is still built, without Check for Updates
+    assert updates.updater() is None  # the menu is still built, Check for Updates greyed out
     assert "Sparkle.framework" in caplog.text
 
 
@@ -150,17 +209,17 @@ def test_about_reopens_one_panel_and_activates_the_app(monkeypatch):
     app = SimpleNamespace(activateIgnoringOtherApps_=lambda flag: calls.append(("activate", flag)))
     panel = SimpleNamespace(show=lambda: calls.append(("show",)))
 
-    def create(application):
-        assert application is app
+    def create(application, updater):
+        assert application is app and updater == "sparkle"
         calls.append(("create",))
         return panel
 
     monkeypatch.setattr(menubar, "NSApplication", SimpleNamespace(sharedApplication=lambda: app))
     monkeypatch.setattr(menubar, "AboutPanel", SimpleNamespace(
-        alloc=lambda: SimpleNamespace(initWithApplication_=create),
+        alloc=lambda: SimpleNamespace(initWithApplication_updater_=create),
     ))
     bar = menubar.MenuBar.alloc().init()
-    bar.about_panel = None
+    bar.about_panel, bar.updater = None, "sparkle"
     bar.about_(None)
     bar.about_(None)
     assert calls == [("activate", True), ("create",), ("show",), ("activate", True), ("show",)]

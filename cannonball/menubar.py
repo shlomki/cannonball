@@ -59,7 +59,7 @@ TEXT = {
     "error": "Last error: {error}",
     "open_folder": "Open Pictures Folder",
     "about": f"About {consts.APP_NAME}",
-    "updates": "Check for Updates…",
+    "updates": updates.TITLE,
     "quit": f"Quit {consts.APP_NAME}",
     "just_now": "just now",
     "minutes": "{n} min ago",
@@ -196,8 +196,8 @@ class MenuBar(NSObject):
         menu.addItem_(NSMenuItem.separatorItem())
         self.add(menu, TEXT["about"], "about:")
         self.updater = updates.updater()
-        if self.updater is not None:
-            self.add(menu, TEXT["updates"], "checkForUpdates:").setTarget_(self.updater)
+        self.updates_line = self.add(menu, TEXT["updates"], updates.CHECK)
+        self.updates_line.setTarget_(self.updater)
         self.add(menu, TEXT["quit"], "quit:")
         self.item.setMenu_(menu)
 
@@ -230,6 +230,10 @@ class MenuBar(NSObject):
         title, detail = describe(state, st, self.problem or (consts.LOCAL_NETWORK_HINT if self.blocked(st) else None))
         self.status_line.setTitle_(title)
         self.detail_line.setTitle_(detail)
+        checkable = updates.can_check(self.updater)  # as in Sparkle's own menu validation
+        self.updates_line.setEnabled_(checkable)
+        if self.about_panel is not None:
+            self.about_panel.check.setEnabled_(checkable)
         self.detail_line.setHidden_(not detail)
 
     def checkAlerts_(self, _timer) -> None:
@@ -308,7 +312,7 @@ class MenuBar(NSObject):
         app = NSApplication.sharedApplication()
         app.activateIgnoringOtherApps_(True)  # a menu bar app's panel opens behind the frontmost app otherwise
         if self.about_panel is None:
-            self.about_panel = AboutPanel.alloc().initWithApplication_(app)
+            self.about_panel = AboutPanel.alloc().initWithApplication_updater_(app, self.updater)
         self.about_panel.show()
 
     @objc.python_method

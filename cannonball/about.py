@@ -23,7 +23,7 @@ from AppKit import (
 )
 from Foundation import NSURL, NSEdgeInsetsMake, NSMakeRect, NSMakeSize, NSObject
 
-from . import __version__, consts
+from . import __version__, consts, updates
 
 COFFEE_LABEL = "Buy me a coffee"
 COFFEE_URL = "https://www.buymeacoffee.com/thomer"
@@ -31,8 +31,10 @@ COFFEE_IMAGE = Path(__file__).with_name("buy-me-a-coffee.png")
 
 
 class AboutPanel(NSObject):
-    def initWithApplication_(self, application):
+    def initWithApplication_updater_(self, application, updater):
+        """*updater* is updates.updater()'s controller, or None."""
         panel = objc.super(AboutPanel, self).init()
+        panel.updater = updater
 
         title = NSTextField.labelWithString_(consts.APP_NAME)
         title.setFont_(NSFont.boldSystemFontOfSize_(20))
@@ -44,6 +46,7 @@ class AboutPanel(NSObject):
         icon.widthAnchor().constraintEqualToConstant_(64).setActive_(True)
         icon.heightAnchor().constraintEqualToConstant_(64).setActive_(True)
 
+        panel.check = NSButton.buttonWithTitle_target_action_(updates.TITLE, updater, updates.CHECK)
         project = NSButton.buttonWithTitle_target_action_("Project on GitHub", panel, "openProject:")
         coffee = NSButton.buttonWithTitle_target_action_(COFFEE_LABEL, panel, "openCoffee:")
         artwork = NSImage.alloc().initWithContentsOfFile_(str(COFFEE_IMAGE))
@@ -55,7 +58,7 @@ class AboutPanel(NSObject):
             coffee.setBordered_(False)
         coffee.setAccessibilityLabel_(COFFEE_LABEL)
 
-        content = NSStackView.stackViewWithViews_([icon, title, version, project, coffee])
+        content = NSStackView.stackViewWithViews_([icon, title, version, panel.check, project, coffee])
         content.setOrientation_(NSUserInterfaceLayoutOrientationVertical)
         content.setAlignment_(NSLayoutAttributeCenterX)
         content.setSpacing_(10)
@@ -77,6 +80,7 @@ class AboutPanel(NSObject):
 
     @objc.python_method
     def show(self):
+        self.check.setEnabled_(updates.can_check(self.updater))
         self.window.makeKeyAndOrderFront_(None)
 
     def openProject_(self, _sender):

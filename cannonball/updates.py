@@ -1,11 +1,12 @@
 """Software updates for the macOS app through Sparkle (sparkle-project.org).
 Sparkle checks the feed in Info.plist's SUFeedURL (consts.UPDATE_FEED) by
-itself, and the "Check for Updates…" menu item makes it check immediately.
+itself, and "Check for Updates…" (TITLE, in the menu and the About window)
+makes it check immediately.
 Sparkle installs an update only if the update key whose public half is
 SUPublicEDKey (consts.UPDATE_PUBLIC_KEY) signed it.
 
 Only the built app carries Sparkle; updater() returns None when Cannonball
-runs from a source checkout.
+runs from a source checkout, and "Check for Updates…" is then shown greyed out.
 """
 
 import logging
@@ -19,6 +20,14 @@ from . import services
 log = logging.getLogger(__name__)
 
 FRAMEWORK = "Sparkle.framework"
+TITLE = "Check for Updates…"
+CHECK = "checkForUpdates:"  # SPUStandardUpdaterController's action
+
+
+def can_check(controller) -> bool:
+    """Whether *controller*, from updater(), can start a check now: False without Sparkle
+    and while a check is already under way (SPUUpdater.canCheckForUpdates)."""
+    return controller is not None and bool(controller.updater().canCheckForUpdates())
 
 
 def updater():
