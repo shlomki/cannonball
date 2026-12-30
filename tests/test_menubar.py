@@ -88,13 +88,13 @@ def test_check_for_updates_is_greyed_out_without_sparkle():
     panel = about.AboutPanel.alloc().initWithApplication_updater_(NSApplication.sharedApplication(), None)
     try:
         panel.show()
-        assert panel.check.title() == updates.TITLE and not panel.check.isEnabled()
+        assert panel.check.title() == about.CHECK_LABEL and not panel.check.isEnabled()
     finally:
         panel.window.close()
 
 
 def test_check_for_updates_in_the_menu_and_the_about_window(monkeypatch, tmp_path):
-    from cannonball import menubar, updates
+    from cannonball import about, menubar, updates
 
     sparkle = FakeUpdater.alloc().init()
     monkeypatch.setattr(menubar.updates, "updater", lambda: sparkle)
@@ -105,7 +105,7 @@ def test_check_for_updates_in_the_menu_and_the_about_window(monkeypatch, tmp_pat
     try:
         bar.about_(None)
         line, button = bar.updates_line, bar.about_panel.check
-        assert line.title() == button.title() == updates.TITLE
+        assert line.title() == updates.TITLE and button.title() == about.CHECK_LABEL
         assert line.isEnabled() and button.isEnabled()
         line.menu().performActionForItemAtIndex_(line.menu().indexOfItem_(line))
         button.performClick_(None)
@@ -128,29 +128,32 @@ def test_about_shows_the_version_and_exact_coffee_image(monkeypatch):
     window = panel.window
     try:
         window.contentView().layoutSubtreeIfNeeded()
-        icon_view, title, version, check, project, coffee = window.contentView().arrangedSubviews()
+        icon_view, title, version, author, check, website, coffee = window.contentView().arrangedSubviews()
         assert window.title() == f"About {consts.APP_NAME}"
         assert icon_view.image() == app.applicationIconImage()
         assert title.stringValue() == consts.APP_NAME
+        assert title.font().pointSize() == 17 and title.font().fontDescriptor().symbolicTraits() & 2  # bold
         assert version.stringValue() == f"Version {__version__}"
-        assert project.title() == "Project on GitHub"
+        assert author.stringValue() == "Thomer Gil"
+        assert check.title() == "Check for updates…"
+        assert website.title() == "Cannonball website" and not website.isBordered()
         assert coffee.accessibilityLabel() == "Buy me a coffee"
         assert coffee.imagePosition() == NSImageOnly
         assert not coffee.isBordered()
         size = coffee.image().size()
-        assert size.width == 174
-        assert size.height == pytest.approx(174 * 153 / 545)
+        assert size.width == 171
+        assert size.height == pytest.approx(171 * 153 / 545)
         assert coffee.image().representations()[0].pixelsWide() == 545
         assert coffee.image().representations()[0].pixelsHigh() == 153
         bounds = window.contentView().bounds()
         assert all(view.frame().size.height > 0 for view in window.contentView().arrangedSubviews())
         assert bounds.size.width >= 304
-        assert coffee.frame().origin.y >= 22
+        assert coffee.frame().origin.y >= 28
 
         opened = []
         workspace = SimpleNamespace(openURL_=lambda url: opened.append(str(url.absoluteString())))
         monkeypatch.setattr(about, "NSWorkspace", SimpleNamespace(sharedWorkspace=lambda: workspace))
-        project.performClick_(None)
+        website.performClick_(None)
         coffee.performClick_(None)
         assert opened == [consts.HOMEPAGE, "https://www.buymeacoffee.com/thomer"]
     finally:

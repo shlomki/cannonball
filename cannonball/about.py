@@ -8,6 +8,7 @@ from AppKit import (
     NSButton,
     NSColor,
     NSFont,
+    NSForegroundColorAttributeName,
     NSImage,
     NSImageOnly,
     NSImageScaleProportionallyUpOrDown,
@@ -21,10 +22,15 @@ from AppKit import (
     NSWindowStyleMaskTitled,
     NSWorkspace,
 )
-from Foundation import NSURL, NSEdgeInsetsMake, NSMakeRect, NSMakeSize, NSObject
+from Foundation import NSURL, NSAttributedString, NSEdgeInsetsMake, NSMakeRect, NSMakeSize, NSObject
 
 from . import __version__, consts, updates
 
+# The window mirrors the owner's other menu bar app: its sizes, spacing and wording.
+TITLE_SIZE = 17  # points; SwiftUI's .title2 on macOS
+COFFEE_WIDTH = 171  # points
+CHECK_LABEL = "Check for updates…"
+WEBSITE_LABEL = f"{consts.APP_NAME} website"
 COFFEE_LABEL = "Buy me a coffee"
 COFFEE_URL = "https://www.buymeacoffee.com/thomer"
 COFFEE_IMAGE = Path(__file__).with_name("buy-me-a-coffee.png")
@@ -37,32 +43,37 @@ class AboutPanel(NSObject):
         panel.updater = updater
 
         title = NSTextField.labelWithString_(consts.APP_NAME)
-        title.setFont_(NSFont.boldSystemFontOfSize_(20))
+        title.setFont_(NSFont.boldSystemFontOfSize_(TITLE_SIZE))
         version = NSTextField.labelWithString_(f"Version {__version__}")
         version.setTextColor_(NSColor.secondaryLabelColor())
+        author = NSTextField.labelWithString_(consts.AUTHOR)
+        author.setTextColor_(NSColor.secondaryLabelColor())
 
         icon = NSImageView.imageViewWithImage_(application.applicationIconImage())
         icon.setImageScaling_(NSImageScaleProportionallyUpOrDown)
         icon.widthAnchor().constraintEqualToConstant_(64).setActive_(True)
         icon.heightAnchor().constraintEqualToConstant_(64).setActive_(True)
 
-        panel.check = NSButton.buttonWithTitle_target_action_(updates.TITLE, updater, updates.CHECK)
-        project = NSButton.buttonWithTitle_target_action_("Project on GitHub", panel, "openProject:")
+        panel.check = NSButton.buttonWithTitle_target_action_(CHECK_LABEL, updater, updates.CHECK)
+        website = NSButton.buttonWithTitle_target_action_(WEBSITE_LABEL, panel, "openProject:")
+        website.setBordered_(False)  # drawn as a link
+        website.setAttributedTitle_(NSAttributedString.alloc().initWithString_attributes_(
+            WEBSITE_LABEL, {NSForegroundColorAttributeName: NSColor.linkColor()}))
         coffee = NSButton.buttonWithTitle_target_action_(COFFEE_LABEL, panel, "openCoffee:")
         artwork = NSImage.alloc().initWithContentsOfFile_(str(COFFEE_IMAGE))
         if artwork is not None:
             size = artwork.size()
-            artwork.setSize_(NSMakeSize(174, 174 * size.height / size.width))
+            artwork.setSize_(NSMakeSize(COFFEE_WIDTH, COFFEE_WIDTH * size.height / size.width))
             coffee.setImage_(artwork)
             coffee.setImagePosition_(NSImageOnly)
             coffee.setBordered_(False)
         coffee.setAccessibilityLabel_(COFFEE_LABEL)
 
-        content = NSStackView.stackViewWithViews_([icon, title, version, panel.check, project, coffee])
+        content = NSStackView.stackViewWithViews_([icon, title, version, author, panel.check, website, coffee])
         content.setOrientation_(NSUserInterfaceLayoutOrientationVertical)
         content.setAlignment_(NSLayoutAttributeCenterX)
         content.setSpacing_(10)
-        content.setEdgeInsets_(NSEdgeInsetsMake(22, 28, 22, 28))
+        content.setEdgeInsets_(NSEdgeInsetsMake(28, 28, 28, 28))
         size = content.fittingSize()
 
         panel.window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(

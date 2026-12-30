@@ -4,6 +4,7 @@ MIB = 1024 * 1024
 PARTIAL_NAME = ".{name}.cannonball"  # a file while it is written, next to where it goes
 
 APP_NAME = "Cannonball"
+AUTHOR = "Thomer Gil"  # as in LICENSE
 PACKAGE = "cannonball"
 BUNDLE_ID = "com.thomergil.cannonball"
 
