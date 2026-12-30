@@ -4,3 +4,9 @@ build/
 dist/
 .pytest_cache/
 tests/.reference/
+# Release credentials stay in the login Keychain; never commit key files (RELEASING.md)
+*.p8
+*.p12
+*.pem
+.env*
+.release-signing*

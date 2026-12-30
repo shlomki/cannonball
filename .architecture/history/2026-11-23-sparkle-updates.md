@@ -1,7 +1,7 @@
 <!-- AI-only. Terse facts. -->
 # About panel and Sparkle updates — 2026-11-23 (contract v4, Cannonball 0.1.2)
 
-Owner asked (2026-11-23) for an in-app version display and auto-update like sister apps Mutt Desktop and Open ScanSnap (`~/src/open-scansnap`; `updates.py` and the Sparkle build steps follow it). Owner approved both menu items.
+Owner asked (2026-11-23) for an in-app version display and auto-update. `updates.py` and the Sparkle build steps follow the owner's other Sparkle apps; everything a release needs is in this repo (RELEASING.md). Owner approved both menu items.
 
 ## Decisions
 - **About Cannonball** activates the app and reopens one native window with the app icon, name, version, and project link. Cannonball 0.1.5 switched from the standard AppKit About panel to this window so it could show the official Buy me a coffee image as a button.
@@ -18,6 +18,6 @@ Owner asked (2026-11-23) for an in-app version display and auto-update like sist
 - Release assets per version: `Cannonball-<v>.dmg` + `.sha256` (appcast enclosure URL), `Cannonball.dmg` + `.sha256` (README latest link), `appcast.xml`. `SUFeedURL` points at the latest release's copy: if the latest release has no `appcast.xml` (e.g. PyPI-only), the feed returns 404 and Mac updates silently stop. Homebrew cask: `auto_updates true`.
 
 ## Dead ends (do not retry)
-- `SPUStandardUserDriverDelegate` that activated the app for scheduled update alerts (so they would not hide behind windows in a Dock-less app): removed. Sparkle deliberately shows a background app's scheduled alert behind other windows, except near launch or when idle. The alert's Install button has keyboard focus, so activating the app brought it to the front, where a stray Return could install the update. Open ScanSnap also uses no delegate.
+- `SPUStandardUserDriverDelegate` that activated the app for scheduled update alerts (so they would not hide behind windows in a Dock-less app): removed. Sparkle deliberately shows a background app's scheduled alert behind other windows, except near launch or when idle. The alert's Install button has keyboard focus, so activating the app brought it to the front, where a stray Return could install the update.
 
 **Touches:** part menubar, part packaging, interface menubar→macOS, interface build→release, rule minimal-menu, rule pinned-wheels-only, `cannonball/updates.py`, `cannonball/menubar.py`, `cannonball/consts.py`, `packaging/macos/Cannonball.spec`, `scripts/build-macos.sh`

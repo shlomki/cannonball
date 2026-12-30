@@ -92,6 +92,8 @@ env/bin/python -m pytest          # tests, against a simulated camera
 scripts/build-macos.sh            # dist/Cannonball-<version>.dmg
 ```
 
+To publish a release, follow [RELEASING.md](RELEASING.md).
+
 ## Sources
 
 - Protocol: Canon's auto-send session as documented from packet captures by

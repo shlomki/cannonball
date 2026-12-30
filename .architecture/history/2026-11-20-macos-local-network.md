@@ -19,7 +19,7 @@ Owner intent: "No Terminal, no shell, just an elegant thing in the background th
 - Several installed copies of one bundle id break Local Network privacy decisions (FB15568200; exact effect not recorded).
 
 ## Environment notes
-- Owner's Mac: system network-extension store full (thousands of mutt-desktop test fixture entries), so new decisions fail to save; worked around with `AllowedEthernetLocalNetworkAddresses`/`AllowedWiFiLocalNetworkAddresses`. Not a Cannonball bug.
+- A Mac whose system network-extension store is full (for example, from thousands of other apps' test entries) fails to save new Local Network decisions; `AllowedEthernetLocalNetworkAddresses`/`AllowedWiFiLocalNetworkAddresses` work around it. Not a Cannonball bug.
 - In zsh `log` is a builtin; use `/usr/bin/log` for unified logs.
 
 **Touches:** part menubar, part packaging, interface menubar→macOS, interface menubar→supervisor, rule supervisor-in-app, rule alert-once, rule one-installed-copy, `cannonball/menubar.py`, `cannonball/localnet.py`, `cannonball/services.py`, `cannonball/app.py`, `packaging/macos/Cannonball.spec`, `scripts/build-macos.sh`

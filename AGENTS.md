@@ -21,3 +21,12 @@ placeholder such as `192.168.0.50`), and names such as `desk` or
 Before every commit, search the staged diff (`git diff --cached`) for each
 value you saw in a log, a config file or a command's output during the session,
 and remove any that appear.
+
+## Releasing
+
+Follow `RELEASING.md`. The signing and notarization credentials live in the
+release Mac's login Keychain, so a release runs on that Mac. Check what it
+has with the commands in RELEASING.md, One-time setup. If a check fails,
+tell the owner which item is missing and how to add it. Never
+ask for a key's contents, and never write a key, profile name or path from
+that Mac into the repository.

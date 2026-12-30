@@ -1,0 +1,4 @@
+# uv, which installs the app's Python for scripts/build-macos.sh when no uv is on PATH; the version .github/workflows/publish.yml uses.
+uv==0.13.9 \
+    --hash=sha256:66c512266d633bef48384a1f53003f41f2a8e7b36fe6e7fbfd3e0fd52d96fa63 \
+    --hash=sha256:c16ed11e013557536b3e60065f1b912f6407bd6518e041b961e23ef9e6b4fbf5

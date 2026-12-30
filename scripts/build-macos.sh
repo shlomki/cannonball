@@ -3,12 +3,16 @@
 #
 #   SIGNING_IDENTITY  codesign identity; default: the login Keychain's
 #                     "Developer ID Application" identity, else ad-hoc
-#   NOTARY_KEY_PATH   App Store Connect API key (.p8); with NOTARY_KEY_ID and
-#                     NOTARY_ISSUER_ID, the image is notarized and stapled
+#   NOTARY_PROFILE    notarytool Keychain profile (xcrun notarytool store-credentials);
+#                     default for RELEASE=1: cannonball
+#   NOTARY_KEY_PATH   instead of a profile: App Store Connect API key (.p8), with
+#                     NOTARY_KEY_ID and NOTARY_ISSUER_ID
+#                     With either, the image is notarized and stapled.
 #   RELEASE=1         refuse to finish without a Developer ID identity, notarization
 #                     and the Sparkle update key; also writes dist/appcast.xml, the
-#                     update feed, signed with that key
-#   UV                uv binary (default: uv)
+#                     update feed, signed with that key. RELEASING.md has the steps.
+#   UV                uv binary (default: uv on PATH, else uv from
+#                     requirements-build.txt, installed into build/tools)
 #
 # Python comes from python-build-standalone via uv, which checks it against
 # its published SHA-256. Dependencies are wheels pinned by hash in
@@ -18,7 +22,6 @@ set -eu
 cd "$(dirname "$0")/.."
 
 PYTHON_VERSION=3.14.10
-UV=${UV:-uv}
 B=build/macos
 CACHE=build/cache
 # Sparkle, for software updates (cannonball/updates.py): release and its published SHA-256
@@ -27,6 +30,17 @@ SPARKLE_SHA256=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
 
 rm -rf "$B"
 mkdir -p "$B" dist "$CACHE"
+if [ -z "${UV:-}" ]; then
+  UV=$(command -v uv || true)
+fi
+if [ -z "$UV" ]; then
+  # build/tools survives rm -rf "$B", so uv is installed once
+  UV=build/tools/bin/uv
+  if [ ! -x "$UV" ]; then
+    python3 -m venv build/tools
+    build/tools/bin/pip install -q --require-hashes --only-binary :all: -r requirements-build.txt
+  fi
+fi
 SPARKLE_ARCHIVE=$CACHE/Sparkle-$SPARKLE_VERSION.tar.xz
 sparkle_ok() { echo "$SPARKLE_SHA256  $1" | shasum -a 256 -c - >/dev/null 2>&1; }
 if ! sparkle_ok "$SPARKLE_ARCHIVE"; then
@@ -59,9 +73,22 @@ if [ -z "${SIGNING_IDENTITY:-}" ]; then
     | awk -F'"' '/Developer ID Application/ { print $2; exit }')
 fi
 SIGNING_IDENTITY=${SIGNING_IDENTITY:--}
+# notarytool's credentials, as arguments: an API key, or a Keychain profile
+if [ -n "${NOTARY_KEY_PATH:-}" ]; then
+  set -- --key "$NOTARY_KEY_PATH" --key-id "${NOTARY_KEY_ID:?Set NOTARY_KEY_ID with NOTARY_KEY_PATH.}" \
+    --issuer "${NOTARY_ISSUER_ID:?Set NOTARY_ISSUER_ID with NOTARY_KEY_PATH.}"
+elif [ -n "${NOTARY_PROFILE:-}" ] || [ "${RELEASE:-}" = 1 ]; then
+  set -- --keychain-profile "${NOTARY_PROFILE:-cannonball}"
+else
+  set --
+fi
 if [ "${RELEASE:-}" = 1 ]; then
-  if [ "$SIGNING_IDENTITY" = - ] || [ -z "${NOTARY_KEY_PATH:-}" ]; then
-    echo "RELEASE=1 needs a Developer ID Application identity and NOTARY_KEY_PATH, NOTARY_KEY_ID, NOTARY_ISSUER_ID." >&2
+  if [ "$SIGNING_IDENTITY" = - ]; then
+    echo "RELEASE=1 needs a Developer ID Application identity in the login Keychain (RELEASING.md)." >&2
+    exit 1
+  fi
+  if ! xcrun notarytool history "$@" >/dev/null 2>&1; then
+    echo "RELEASE=1 cannot use the notarization credentials ($*); see RELEASING.md." >&2
     exit 1
   fi
   # Checked before the slow steps: installed apps reject updates signed with any other key
@@ -107,11 +134,19 @@ codesign --verify --deep --strict "$APP"
 
 if [ "$SIGNING_IDENTITY" != - ]; then
   codesign --force --timestamp --sign "$SIGNING_IDENTITY" "$DMG"
-  if [ -n "${NOTARY_KEY_PATH:-}" ]; then
-    xcrun notarytool submit "$DMG" --key "$NOTARY_KEY_PATH" \
-      --key-id "${NOTARY_KEY_ID:?}" --issuer "${NOTARY_ISSUER_ID:?}" --wait
+  if [ $# -gt 0 ]; then
+    RESULT=$B/notarization.json
+    xcrun notarytool submit "$DMG" "$@" --wait --timeout 30m --output-format json > "$RESULT" || true
+    STATUS=$(plutil -extract status raw -o - "$RESULT" 2>/dev/null || true)
+    if [ "$STATUS" != Accepted ]; then
+      echo "Apple did not notarize $DMG (status: ${STATUS:-no result})." >&2
+      ID=$(plutil -extract id raw -o - "$RESULT" 2>/dev/null || true)
+      [ -z "$ID" ] || xcrun notarytool log "$ID" "$@" >&2 || true
+      exit 1
+    fi
     xcrun stapler staple "$DMG"
     xcrun stapler validate "$DMG"
+    spctl --assess --type open --context context:primary-signature --verbose "$DMG"
   fi
 fi
 (cd dist && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
