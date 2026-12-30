@@ -9,20 +9,19 @@ Both sides publish SERVICE_TYPE:
   the computer it is paired with. It does not always do so once it has found
   the computer, so this is one source of camera addresses among others.
 
-Announcing and browsing go through the system's mDNS service where there is
-one (mDNSResponder on macOS, Avahi on Linux): on macOS the camera ignores
-records answered by a second responder. python-zeroconf is the fallback.
-Cameras are accepted only on the local network (lan.py); this computer is
-announced only there too, except with Avahi, whose own interface settings
-decide where it announces.
+On macOS, Cannonball announces and browses through mDNSResponder, because the
+camera ignores answers from a second responder on the same Mac. On Linux,
+Cannonball uses python-zeroconf's own responder, even where avahi-daemon runs.
+The camera accepts an answer only if its SRV, TXT and address records are in
+the additional section, with an IPv4 address first; avahi-daemon puts every
+record in the answer section and the IPv6 address first. Cameras are accepted,
+and this computer is announced, only on the local network (lan.py).
 """
 
-import ipaddress
+import contextlib
 import logging
-import shlex
-import shutil
+import re
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -35,6 +34,7 @@ from .config import Config
 log = logging.getLogger(__name__)
 
 OnCamera = Callable[[str, dict[str, str]], None]
+ZEROCONF_TYPE = f"{consts.SERVICE_TYPE}.{consts.SERVICE_DOMAIN}"  # the fully qualified type python-zeroconf takes
 
 
 def computer_txt(guid: str, name: str) -> dict[str, str]:
@@ -156,140 +156,163 @@ class MacDiscovery(Discovery):
             service.close()
 
 
-class AvahiDiscovery(Discovery):
-    """Through the Avahi daemon's command-line tools."""
-
-    RESPONDER = "avahi-daemon, which announces on the interfaces avahi-daemon.conf allows"
-    PUBLISH = "avahi-publish-service"
-    BROWSE = "avahi-browse"
-    RESOLVED = "="  # first field of a resolved record in --parsable output
-
-    @classmethod
-    def usable(cls) -> bool:
-        if not (shutil.which(cls.PUBLISH) and shutil.which(cls.BROWSE)):
-            return False
-        # Fails at once when avahi-daemon is not running.
-        return subprocess.run([cls.BROWSE, "--terminate", "--parsable", consts.SERVICE_TYPE],
-                              capture_output=True).returncode == 0
-
-    def __init__(self, cfg: Config, on_camera: OnCamera):
-        super().__init__(cfg, on_camera)
-        self.publisher: subprocess.Popen | None = None
-        self.browser: subprocess.Popen | None = None
-        self.reader: threading.Thread | None = None
-
-    def _start(self) -> None:
-        self.browser = subprocess.Popen(
-            [self.BROWSE, "--resolve", "--parsable", "--no-db-lookup", consts.SERVICE_TYPE],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace",
-        )
-        self.reader = threading.Thread(target=self._read, args=(self.browser,), name="avahi-browse", daemon=True)
-        self.reader.start()
-
-    def _read(self, proc: subprocess.Popen) -> None:
-        for line in proc.stdout:
-            record = self.parse(line)
-            if record:
-                self.found(*record)
-
-    @classmethod
-    def parse(cls, line: str) -> tuple[str, dict[str, str]] | None:
-        """=;iface;IPv4;name;type;domain;host;address;port;"k=v" "k=v" -> (address, txt).
-
-        None for any other line, including malformed records, which any host on the network can send.
-        """
-        fields = line.rstrip("\n").split(";", 9)
-        if len(fields) < 10 or fields[0] != cls.RESOLVED or fields[2] != "IPv4":
-            return None
-        try:
-            txt = dict(item.partition("=")[::2] for item in shlex.split(fields[9]))
-        except ValueError:
-            return None
-        try:
-            address = str(ipaddress.IPv4Address(fields[7]))
-        except ValueError:
-            return None
-        return address, txt
-
-    def announce(self) -> None:
-        self._withdraw()
-        args = [self.PUBLISH, self.cfg.name, consts.SERVICE_TYPE, str(self.cfg.announce_port)]
-        self.publisher = subprocess.Popen(args + [f"{k}={v}" for k, v in self.txt.items()],
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-    def _withdraw(self) -> None:
-        _stop(self.publisher)
-        self.publisher = None
-
-    def _healthy(self) -> bool:
-        browsing = self.browser is not None and self.browser.poll() is None and self.reader.is_alive()
-        return browsing and (self.publisher is None or self.publisher.poll() is None)
-
-    def close(self) -> None:
-        self._withdraw()
-        _stop(self.browser)
-
-
 class ZeroconfDiscovery(Discovery):
-    """python-zeroconf's own responder, bound to the local network's interfaces."""
+    """python-zeroconf's own responder, one instance per local-network interface.
+
+    RFC 6762 section 6.2 allows an answer to carry only addresses valid on the
+    interface it leaves by. python-zeroconf 0.154.0 multicasts each answer on
+    every interface an instance is bound to, with every address of the record,
+    so each interface gets its own instance whose record holds only that
+    interface's address. On Linux each instance still hears every interface's
+    queries (IP_MULTICAST_ALL is on by default). A question with the
+    unicast-response (QU) bit, or one sent from a port other than 5353, gets a
+    unicast reply that can carry another interface's address. The EOS 90D asks
+    from port 5353 without the QU bit, so it is answered by multicast.
+
+    The first instance probes for the name and takes another if a host on its
+    network already uses it. The others publish the name the first instance
+    ended with, without probing, as cooperating responders: the instances hear
+    one another, so an instance that probed would hear the first instance's
+    record and take another name.
+    """
 
     RESPONDER = "python-zeroconf"
 
     def __init__(self, cfg: Config, on_camera: OnCamera):
         super().__init__(cfg, on_camera)
-        self.zc = None
-        self.info = None
+        self.responders: list[_Responder] = []
 
     def _start(self) -> None:
+        for index in sorted(self.lan.interfaces):
+            # Appended as each one starts, so that close() stops them if a later one fails.
+            self.responders.append(_Responder(self.lan.interfaces[index], self.cfg, self.txt, self.found))
+
+    def announce(self) -> None:
+        if not self.responders:
+            return  # no interface yet
+        try:
+            for responder in self.responders:
+                responder.withdraw()  # every record first, or the lead's probe hears the others' and takes another name
+            lead, *others = self.responders
+            name = lead.claim(self.cfg.name)
+            for responder in others:
+                responder.join(name)
+        except BaseException:
+            self.close()  # alive() is then False, and the supervisor starts every instance again
+            raise
+
+    def _healthy(self) -> bool:
+        return len(self.responders) == len(self.lan.interfaces) and all(r.browsing() for r in self.responders)
+
+    def close(self) -> None:
+        """Close every responder, even if closing one fails; then raise the last failure, with any earlier one chained to it."""
+        responders, self.responders = self.responders, []
+        for responder in responders:
+            responder.closing.set()  # first, so that none starts another resolve while the others close
+        with contextlib.ExitStack() as stack:
+            for responder in responders:
+                stack.callback(responder.close)
+
+
+def host_name(name: str) -> str:
+    """The host name in this computer's python-zeroconf record: *name* in letters, digits and hyphens,
+    then "-cannonball". The computer's own host name belongs to its system responder, such as
+    avahi-daemon; the record's single IPv4 address, and the goodbye sent each time the record is
+    withdrawn, would contradict that responder's records for it."""
+    suffix = f"-{consts.PACKAGE}"
+    label = re.sub(r"[^A-Za-z0-9-]+", "-", name).strip("-")[: 63 - len(suffix)]  # a DNS label holds 63 bytes
+    return f"{label}{suffix}.{consts.SERVICE_DOMAIN}" if label else f"{consts.PACKAGE}.{consts.SERVICE_DOMAIN}"
+
+
+class _Responder:
+    """One python-zeroconf instance on one interface: browses there, and publishes a record with only that interface's address."""
+
+    def __init__(self, address: str, cfg: Config, txt: dict[str, str], on_found: OnCamera):
         from zeroconf import IPVersion, ServiceBrowser, Zeroconf
 
-        if not self.lan.interfaces:
-            return  # alive() notices when one appears
-        self.zc = Zeroconf(interfaces=list(self.lan.interfaces.values()), ip_version=IPVersion.V4Only)
-        ServiceBrowser(self.zc, f"{consts.SERVICE_TYPE}.{consts.SERVICE_DOMAIN}", handlers=[self._changed])
+        self.address, self.cfg, self.txt, self.on_found = address, cfg, txt, on_found
+        self.info = None
+        self.browser = None  # the browser can hand over cached records before ServiceBrowser() returns
+        self.closing = threading.Event()
+        self.zc = Zeroconf(interfaces=[address], ip_version=IPVersion.V4Only)
+        try:
+            self.browser = ServiceBrowser(self.zc, ZEROCONF_TYPE, handlers=[self._changed])
+        except BaseException:
+            self.zc.close()
+            raise
 
     def _changed(self, zeroconf, service_type, name, state_change) -> None:
+        """Resolve a record the browser saw, on the browser's thread, and pass on each IPv4 address."""
         from zeroconf import IPVersion, ServiceStateChange
 
-        if state_change == ServiceStateChange.Removed:
-            return  # nothing to resolve
-
-        info = zeroconf.get_service_info(service_type, name, timeout=int(consts.RESOLVE_TIMEOUT * 1000))
+        if state_change == ServiceStateChange.Removed or self.closing.is_set():
+            return  # nothing to resolve, or closing: close() waits for this thread
+        try:
+            info = self._resolve(zeroconf, service_type, name)
+        except Exception as e:  # noqa: BLE001 - any host can send a malformed record; it must not stop browsing
+            log.debug("cannot resolve %r: %r", name, e)
+            return
         if not info:
             return
         txt = {k.decode(errors="replace"): (v or b"").decode(errors="replace") for k, v in info.properties.items()}
         for address in info.parsed_addresses(IPVersion.V4Only):
-            self.found(address, txt)
+            self.on_found(address, txt)
 
-    def announce(self) -> None:
+    def _resolve(self, zeroconf, service_type, name):
+        """The record's ServiceInfo, or None.
+
+        Asks the network only while no other record waits, so a record that never
+        resolves holds up the next one, perhaps the camera's, for one RESOLVE_TIMEOUT
+        at most. While others wait, a record not yet complete in the cache is
+        skipped; the browser hands it over again when more of it arrives.
+        """
         from zeroconf import ServiceInfo
 
-        if self.zc is None:
-            return  # no interface yet
-        self._withdraw()
-        self.info = ServiceInfo(
-            f"{consts.SERVICE_TYPE}.{consts.SERVICE_DOMAIN}",
-            f"{self.cfg.name}.{consts.SERVICE_TYPE}.{consts.SERVICE_DOMAIN}",
+        if self.browser is None or self.browser.queue.qsize():
+            info = ServiceInfo(service_type, name)
+            return info if info.load_from_cache(zeroconf) else None
+        return zeroconf.get_service_info(service_type, name, timeout=int(consts.RESOLVE_TIMEOUT * 1000))
+
+    def browsing(self) -> bool:
+        return self.browser.is_alive()
+
+    def claim(self, name: str) -> str:
+        """Probe for *name*, take another if a host on this network answers for it, publish it, and return the name published."""
+        self.info = self._service_info(name)
+        self.zc.register_service(self.info, allow_name_change=True)
+        return self.info.get_name()
+
+    def join(self, name: str) -> None:
+        """Publish *name* without probing, as one of several cooperating responders."""
+        self.info = self._service_info(name)
+        self.zc.register_service(self.info, cooperating_responders=True)
+
+    def _service_info(self, name: str):
+        from zeroconf import ServiceInfo
+
+        return ServiceInfo(
+            ZEROCONF_TYPE,
+            f"{name}.{ZEROCONF_TYPE}",
             port=self.cfg.announce_port,
-            server=f"{self.cfg.name}.{consts.SERVICE_DOMAIN}",
-            parsed_addresses=list(self.lan.interfaces.values()),
+            server=host_name(self.cfg.name),
+            parsed_addresses=[self.address],
             properties=self.txt,
         )
-        self.zc.register_service(self.info, allow_name_change=True)
 
-    def _withdraw(self) -> None:
-        if self.info and self.zc:
+    def withdraw(self) -> None:
+        if self.info:
             self.zc.unregister_service(self.info)
         self.info = None
 
-    def _healthy(self) -> bool:
-        return self.zc is not None or not self.lan.interfaces
-
     def close(self) -> None:
-        self._withdraw()
-        if self.zc:
+        """Stop browsing and withdraw the record; in python-zeroconf 0.154.0, Zeroconf.close() does not
+        cancel a browser created by calling ServiceBrowser()."""
+        self.closing.set()
+        self.info = None  # Zeroconf.close() withdraws it
+        try:
+            self.browser.cancel()
+        finally:
             self.zc.close()
-        self.zc = None
 
 
 def _interface_name(index: int) -> str:
@@ -300,19 +323,8 @@ def _interface_name(index: int) -> str:
         return str(index)
 
 
-def _stop(proc: subprocess.Popen | None) -> None:
-    if proc and proc.poll() is None:
-        proc.terminate()
-        try:
-            proc.wait(consts.SUBPROCESS_STOP_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-
-
 def create(cfg: Config, on_camera: OnCamera) -> Discovery:
     if sys.platform == "darwin":
         return MacDiscovery(cfg, on_camera)
-    if AvahiDiscovery.usable():
-        return AvahiDiscovery(cfg, on_camera)
     return ZeroconfDiscovery(cfg, on_camera)
 

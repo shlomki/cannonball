@@ -108,9 +108,15 @@ class Supervisor:
             self.seen.set()
 
     def announce(self) -> None:
+        """Announce this computer. A failure never stops pings and sessions for known hosts;
+        discovery restarts after DISCOVERY_RETRY."""
         if self.discovery and self.cfg.advertise:
             log.debug("announcing %r", self.cfg.name)
-            self.discovery.announce()
+            try:
+                self.discovery.announce()
+            except Exception as e:  # noqa: BLE001 - retried with the restart
+                log.warning("could not announce this computer: %r", e)
+                self.next_restart = time.monotonic() + consts.DISCOVERY_RETRY  # counted from now: announcing can take seconds
             self.last_announce = time.monotonic()
 
     # -- worker management ----------------------------------------------
@@ -204,7 +210,7 @@ class Supervisor:
         try:
             self.discovery.restart(local)
         except Exception as e:  # noqa: BLE001 - retried after DISCOVERY_RETRY
-            log.warning("could not start mDNS discovery: %s", e)
+            log.warning("could not start mDNS discovery: %r", e)
             return
         self.last_announce = NEVER  # and announce again
 

@@ -51,8 +51,7 @@ DNSSD_LOOP_TICK = 1.0  # seconds; longest select() wait on the DNS-SD thread
 DNSSD_MAX_RESOLVES = 16  # records resolved at once; further records are skipped, so a flood cannot exhaust file descriptors
 REMEMBERED_HOSTS = 4  # camera addresses found on the network and kept across runs
 
-# Waiting for a helper process (mDNS tools) to exit before killing it.
-SUBPROCESS_STOP_TIMEOUT = 5.0  # seconds
+SUBPROCESS_STOP_TIMEOUT = 5.0  # seconds to wait for a worker process or the supervisor thread to stop
 NO_SPACE_RETRY = 60.0  # seconds before trying a camera again after the disk was full
 DISCOVERY_RETRY = 10.0  # seconds between attempts to restart failed announcing/browsing
 
