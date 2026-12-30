@@ -1,6 +1,8 @@
+import importlib.util
 import ipaddress
 import random
 import sys
+from types import SimpleNamespace
 import uuid
 from pathlib import Path
 
@@ -48,6 +50,42 @@ def images(*sizes: int, seed: int = 1) -> list[Image]:
         Image(f"B:/DCIM/100CANON/IMG_{9000 + i:04d}.JPG", rng.randbytes(size), time1=f"2026070{1 + i % 9}T09103{i % 10}.0")
         for i, size in enumerate(sizes)
     ]
+
+
+@pytest.fixture(autouse=True)
+def nothing_on_screen(monkeypatch):
+    """Fail any test that would show the About window or an alert, or bring the app to the front.
+
+    A test that needs one of these replaces it with its own stand-in.
+    """
+    if sys.platform != "darwin" or importlib.util.find_spec("AppKit") is None:
+        yield
+        return
+    import objc
+    from AppKit import NSApplication
+
+    from cannonball import about, menubar
+
+    def refuse(what):
+        pytest.fail(f"a test tried to {what}; build the window without showing it, or replace it", pytrace=False)
+
+    class App:
+        def __init__(self, app):
+            self._app = app
+
+        def activateIgnoringOtherApps_(self, _flag):
+            refuse("bring Cannonball to the front")
+
+        def __getattr__(self, name):
+            return getattr(self._app, name)
+
+    monkeypatch.setattr(about.AboutPanel, "show", objc.python_method(lambda self: refuse("show the About window")))
+    monkeypatch.setattr(menubar, "NSAlert", SimpleNamespace(alloc=lambda: refuse("show an alert")))
+    monkeypatch.setattr(menubar, "NSApplication", SimpleNamespace(
+        sharedApplication=lambda: App(NSApplication.sharedApplication())))
+    yield
+    shown = [str(w.title()) for w in NSApplication.sharedApplication().windows() if w.isVisible()]
+    assert not shown, f"a test left windows on screen: {shown}"
 
 
 @pytest.fixture

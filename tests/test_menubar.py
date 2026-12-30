@@ -86,7 +86,9 @@ def test_check_for_updates_needs_sparkle():
 
 
 def test_check_for_updates_in_the_menu_and_the_about_window(monkeypatch, tmp_path):
-    from cannonball import menubar
+    from AppKit import NSApplication
+
+    from cannonball import about, menubar
 
     sparkle = FakeUpdater.alloc().init()
     monkeypatch.setattr(menubar.updates, "updater", lambda: sparkle)
@@ -95,7 +97,9 @@ def test_check_for_updates_in_the_menu_and_the_about_window(monkeypatch, tmp_pat
                           cfg=SimpleNamespace(state_dir=tmp_path))
     bar = menubar.MenuBar.alloc().initWithSupervisor_listener_(sup, None)
     try:
-        bar.about_(None)
+        bar.about_panel = about.AboutPanel.alloc().initWithApplication_updater_(
+            NSApplication.sharedApplication(), sparkle)  # built, never shown
+        bar.refresh_(None)
         line, button = bar.updates_line, bar.about_panel.check
         assert line.title() == button.title() == "Check for updates…"  # wording as in the owner's other menu bar app
         assert line.isEnabled() and button.isEnabled()
