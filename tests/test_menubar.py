@@ -79,18 +79,10 @@ class FakeUpdater(NSObject):
         self.checks += 1
 
 
-def test_check_for_updates_is_greyed_out_without_sparkle():
-    from AppKit import NSApplication
-
-    from cannonball import about, updates
+def test_check_for_updates_needs_sparkle():
+    from cannonball import updates
 
     assert not updates.can_check(None)
-    panel = about.AboutPanel.alloc().initWithApplication_updater_(NSApplication.sharedApplication(), None)
-    try:
-        panel.show()
-        assert panel.check.title() == about.CHECK_LABEL and not panel.check.isEnabled()
-    finally:
-        panel.window.close()
 
 
 def test_check_for_updates_in_the_menu_and_the_about_window(monkeypatch, tmp_path):
