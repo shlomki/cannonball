@@ -50,7 +50,7 @@ saved under any other name is not excluded.
 1. Raise `__version__` in `cannonball/__init__.py`. Write the release notes in
    `releases/<version>.md`. They are for users, so say what changed for them, and end with:
 
-   > On an existing installation, choose **Check for Updates…** from the menu bar.
+   > On an existing installation, choose **Check for updates…** from the menu bar.
    > For a new installation, open **Cannonball-<version>.dmg** and drag the app to
    > Applications.
 
@@ -69,7 +69,7 @@ saved under any other name is not excluded.
    - `gh run list --workflow publish.yml` shows the PyPI upload succeeded.
    - `curl -sL https://github.com/thomergil/cannonball/releases/latest/download/appcast.xml`
      offers the new version.
-   - **Check for Updates…** in an installed older copy finds it.
+   - **Check for updates…** in an installed older copy finds it.
 
 Every release must include `appcast.xml`. Installed apps read the feed from the latest
 release, so a release without one stops all Mac updates.

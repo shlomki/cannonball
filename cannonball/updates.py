@@ -1,12 +1,12 @@
 """Software updates for the macOS app through Sparkle (sparkle-project.org).
 Sparkle checks the feed in Info.plist's SUFeedURL (consts.UPDATE_FEED) by
-itself, and "Check for Updates…" (TITLE, in the menu and the About window)
+itself, and "Check for updates…" (TITLE, in the menu and the About window)
 makes it check immediately.
 Sparkle installs an update only if the update key whose public half is
 SUPublicEDKey (consts.UPDATE_PUBLIC_KEY) signed it.
 
 Only the built app carries Sparkle; updater() returns None when Cannonball
-runs from a source checkout, and "Check for Updates…" is then shown greyed out.
+runs from a source checkout, and "Check for updates…" is then shown greyed out.
 """
 
 import logging
@@ -20,7 +20,7 @@ from . import services
 log = logging.getLogger(__name__)
 
 FRAMEWORK = "Sparkle.framework"
-TITLE = "Check for Updates…"
+TITLE = "Check for updates…"
 CHECK = "checkForUpdates:"  # SPUStandardUpdaterController's action
 
 

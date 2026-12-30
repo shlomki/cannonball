@@ -29,7 +29,6 @@ from . import __version__, consts, updates
 # The window mirrors the owner's other menu bar app: its sizes, spacing and wording.
 TITLE_SIZE = 17  # points; SwiftUI's .title2 on macOS
 COFFEE_WIDTH = 171  # points
-CHECK_LABEL = "Check for updates…"
 WEBSITE_LABEL = f"{consts.APP_NAME} website"
 COFFEE_LABEL = "Buy me a coffee"
 COFFEE_URL = "https://www.buymeacoffee.com/thomer"
@@ -54,7 +53,7 @@ class AboutPanel(NSObject):
         icon.widthAnchor().constraintEqualToConstant_(64).setActive_(True)
         icon.heightAnchor().constraintEqualToConstant_(64).setActive_(True)
 
-        panel.check = NSButton.buttonWithTitle_target_action_(CHECK_LABEL, updater, updates.CHECK)
+        panel.check = NSButton.buttonWithTitle_target_action_(updates.TITLE, updater, updates.CHECK)
         website = NSButton.buttonWithTitle_target_action_(WEBSITE_LABEL, panel, "openProject:")
         website.setBordered_(False)  # drawn as a link
         website.setAttributedTitle_(NSAttributedString.alloc().initWithString_attributes_(

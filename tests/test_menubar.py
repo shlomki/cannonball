@@ -86,7 +86,7 @@ def test_check_for_updates_needs_sparkle():
 
 
 def test_check_for_updates_in_the_menu_and_the_about_window(monkeypatch, tmp_path):
-    from cannonball import about, menubar, updates
+    from cannonball import menubar
 
     sparkle = FakeUpdater.alloc().init()
     monkeypatch.setattr(menubar.updates, "updater", lambda: sparkle)
@@ -97,7 +97,7 @@ def test_check_for_updates_in_the_menu_and_the_about_window(monkeypatch, tmp_pat
     try:
         bar.about_(None)
         line, button = bar.updates_line, bar.about_panel.check
-        assert line.title() == updates.TITLE and button.title() == about.CHECK_LABEL
+        assert line.title() == button.title() == "Check for updates…"  # wording as in the owner's other menu bar app
         assert line.isEnabled() and button.isEnabled()
         line.menu().performActionForItemAtIndex_(line.menu().indexOfItem_(line))
         button.performClick_(None)
@@ -156,7 +156,7 @@ def test_no_updater_outside_the_app(monkeypatch):
     from cannonball import updates
 
     monkeypatch.setattr(updates.objc, "loadBundle", lambda *a, **k: pytest.fail("loaded Sparkle outside the app"))
-    assert updates.updater() is None  # a checkout has no Sparkle; Check for Updates is greyed out
+    assert updates.updater() is None  # a checkout has no Sparkle; Check for updates is greyed out
 
 
 def test_no_updater_when_the_app_lacks_sparkle(monkeypatch, tmp_path, caplog):
@@ -164,7 +164,7 @@ def test_no_updater_when_the_app_lacks_sparkle(monkeypatch, tmp_path, caplog):
 
     monkeypatch.setattr(services, "in_bundle", lambda: True)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "MacOS" / "Cannonball"))
-    assert updates.updater() is None  # the menu is still built, Check for Updates greyed out
+    assert updates.updater() is None  # the menu is still built, Check for updates greyed out
     assert "Sparkle.framework" in caplog.text
 
 
