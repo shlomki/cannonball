@@ -9,7 +9,7 @@ Trigger: owner asked for a full code review of everything built. Audit panel (pu
 - Durability: F_FULLFSYNC on macOS (fsync leaves data in the drive cache), fsync fallback on ENOTSUP/EOPNOTSUPP/ENOTTY/EINVAL (SMB/NFS/WebDAV refuse it; Go's runtime falls back on ENOTSUP), then folder flush after the rename.
 - Free-space floor `download.reserve_mb` instead of per-session caps: the image waits on the camera.
 - Op timeout counts from progress, not from any packet; one Start_Data per op; data phase ≤ 16 MiB (bounds `chunk_size_mb`; a Data packet adds its 4-byte transaction id); `canon.events` is a generator.
-- Discovery restarts when `networks.interfaces()` changes (login before Wi-Fi joins), and after a dnssd thread failure; `Service.close` owns the wake pipe (closing it from the dying thread made every restart fail with EBADF).
+- Discovery restarts when the local network (`lan.current()`) changes (login before Wi-Fi joins), and after a dnssd thread failure; `Service.close` owns the wake pipe (closing it from the dying thread made every restart fail with EBADF).
 - Config: type + range validated against `defaults.toml`; app shows a config-error alert and logs it, then quits (owner wants a modal when Cannonball cannot work).
 
 ## Dead ends (do not retry)

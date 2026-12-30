@@ -1,3 +1,4 @@
+import ipaddress
 import random
 import sys
 import uuid
@@ -8,7 +9,7 @@ import tomli_w
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from cannonball import config  # noqa: E402
+from cannonball import config, lan  # noqa: E402
 from fakecam import Image  # noqa: E402
 
 GUID = uuid.UUID("00000000-0000-4000-8000-00000000c0de")
@@ -22,7 +23,6 @@ def make_config(tmp_path: Path, port: int | None = None, **overrides) -> config.
         "name": "testhost",
         "advertise": False,
         "hosts": [],
-        "networks": ["127.0.0.0/8"],  # the fake camera is on loopback
         "download": {"destination": str(tmp_path / "Pictures"), "chunk_size_mb": CHUNK / 1024 / 1024},
         "timing": {"connect_window": 3, "op_timeout": 2, "idle_timeout": 0, "retry_delay": 0.2, "resync_after": 0.2},
         "state_dir": str(tmp_path / "state"),
@@ -48,6 +48,14 @@ def images(*sizes: int, seed: int = 1) -> list[Image]:
         Image(f"B:/DCIM/100CANON/IMG_{9000 + i:04d}.JPG", rng.randbytes(size), time1=f"2026070{1 + i % 9}T09103{i % 10}.0")
         for i, size in enumerate(sizes)
     ]
+
+
+@pytest.fixture
+def loopback_lan(monkeypatch):
+    """Make loopback the local network: the fake camera listens there."""
+    local = lan.Lan({1: "127.0.0.1"}, (ipaddress.IPv4Network("127.0.0.0/8"),))
+    monkeypatch.setattr(lan, "current", lambda: local)
+    return local
 
 
 @pytest.fixture

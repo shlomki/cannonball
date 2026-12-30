@@ -29,3 +29,9 @@ def test_session_lifecycle():
 def test_unknown_field_is_an_error():
     with pytest.raises(TypeError):
         Status().set(recieved=1)
+
+
+def test_images_counts_in_words():
+    from cannonball.status import images
+
+    assert [images(n) for n in (0, 1, 2, 7)] == ["0 images", "1 image", "2 images", "7 images"]

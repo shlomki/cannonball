@@ -7,6 +7,7 @@ making progress.
 """
 
 import argparse
+import ipaddress
 import json
 import logging
 import logging.handlers
@@ -20,7 +21,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, consts, discovery, systemd, worker
+from . import config, consts, discovery, lan, systemd, worker
 from .status import State, Status
 
 log = logging.getLogger(consts.PACKAGE)
@@ -39,31 +40,35 @@ def ping(host: str, timeout: float) -> bool:
     return result.returncode == 0
 
 
+def _ipv4(host: str) -> bool:
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return True
+
+
 class Hosts:
-    """Camera addresses on our networks: the configured ones, and up to
-    REMEMBERED_HOSTS found on the network (kept across runs, newest last)."""
+    """Camera addresses: the configured ones, and up to REMEMBERED_HOSTS found
+    on the network (kept across runs, newest last). The supervisor follows only
+    those on the local network at the time."""
 
     def __init__(self, cfg: config.Config):
-        self.networks = cfg.networks
         self.path = cfg.state_dir / consts.STATE_HOSTS
-        self.configured = [h for h in dict.fromkeys(cfg.hosts) if self._on_our_networks(h)]
+        self.configured = [h for h in dict.fromkeys(cfg.hosts) if _ipv4(h)]
+        for host in [h for h in dict.fromkeys(cfg.hosts) if h not in self.configured]:
+            log.warning("ignoring %r in hosts: not an IPv4 address", host)
         try:
             known = [h for h in json.loads(self.path.read_text()) if isinstance(h, str)]
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, RecursionError):
             known = []
-        self._found = [h for h in known if h not in self.configured and self._on_our_networks(h)][-consts.REMEMBERED_HOSTS :]
+        self._found = [h for h in known if _ipv4(h) and h not in self.configured][-consts.REMEMBERED_HOSTS :]
         self._lock = threading.Lock()
-
-    def _on_our_networks(self, host: str) -> bool:
-        if host in self.networks:
-            return True
-        log.warning("ignoring camera address %s: outside the configured networks", host)
-        return False
 
     def add(self, host: str) -> bool:
         """Remember a camera found on the network; True if it is new."""
         with self._lock:
-            if host in self.configured or host in self._found or not self._on_our_networks(host):
+            if host in self.configured or host in self._found:
                 return False
             self._found = (self._found + [host])[-consts.REMEMBERED_HOSTS :]
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -89,6 +94,7 @@ class Supervisor:
         self.heartbeat = self.ctx.Value("d", 0.0)
         self.up: dict[str, bool] = {}
         self.misses: dict[str, int] = {}
+        self.off_network: set[str] = set()  # configured hosts already logged as off the local network
         self.next_try: dict[str, float] = {}
         self.last_announce = NEVER  # announce on the first tick
         self.next_restart = NEVER
@@ -160,10 +166,15 @@ class Supervisor:
             except Exception:  # queue.Empty, or a half-written event from a killed worker
                 return
 
-    def check_host(self, host: str, busy: bool) -> bool:
-        """Follow one camera address; start a session when it is up. Returns busy."""
+    def check_host(self, host: str, local: lan.Lan, busy: bool) -> bool:
+        """Follow one camera address; start a session when it is up. Returns busy.
+        An address off the local network is never contacted, and counts as a missed ping."""
         was_up = self.up.get(host, False)
-        if ping(host, self.cfg.timing.ping_timeout):
+        here = host in local
+        if not here and host in self.hosts.configured and host not in self.off_network:
+            log.info("%s: not on the local network (%s); not contacting it", host, local.describe())
+        (self.off_network.discard if here else self.off_network.add)(host)
+        if here and ping(host, self.cfg.timing.ping_timeout):
             self.misses[host] = 0
             is_up = True
         else:
@@ -177,20 +188,20 @@ class Supervisor:
                 self.announce()  # make sure the freshly woken camera hears us
         elif was_up and not is_up:
             log.info("%s: camera left the network", host)
-        if is_up and not busy and time.monotonic() >= self.next_try.get(host, 0):
+        if here and is_up and not busy and time.monotonic() >= self.next_try.get(host, 0):
             self.start_worker(host)
             return True
         return busy
 
-    def check_discovery(self) -> None:
-        """Start announcing/browsing, and restart it after a failure, at most every
-        DISCOVERY_RETRY seconds. A failure here never stops pings and sessions for known hosts."""
-        if self.discovery.alive() or time.monotonic() < self.next_restart:
+    def check_discovery(self, local: lan.Lan) -> None:
+        """Start announcing/browsing, and restart it after a failure or a network change,
+        at most every DISCOVERY_RETRY seconds. A failure here never stops pings and sessions for known hosts."""
+        if self.discovery.alive(local) or time.monotonic() < self.next_restart:
             return
         self.next_restart = time.monotonic() + consts.DISCOVERY_RETRY
         log.debug("(re)starting mDNS discovery")
         try:
-            self.discovery.restart()
+            self.discovery.restart(local)
         except Exception as e:  # noqa: BLE001 - retried after DISCOVERY_RETRY
             log.warning("could not start mDNS discovery: %s", e)
             return
@@ -201,13 +212,14 @@ class Supervisor:
         if self.check_worker():
             return True
         self.drain_events()
-        self.check_discovery()
+        local = lan.current()
+        self.check_discovery(local)
 
         busy = self.proc is not None
         if not busy and time.monotonic() - self.last_announce > self.cfg.timing.announce_interval:
             self.announce()
         for host in self.hosts:
-            busy = self.check_host(host, busy)
+            busy = self.check_host(host, local, busy)
         if not busy:
             self.status.set(state=State.CAMERA if any(self.up.values()) else State.WAITING, file=None)
         elif self.status.snapshot.state != State.RECEIVING:
@@ -219,11 +231,10 @@ class Supervisor:
             log.error("no ping command: cannot see the camera come online (on Linux, install iputils-ping)")
         self.discovery = discovery.create(self.cfg, self.on_camera)  # the first tick starts it
         log.info(
-            "%s running: GUID %s, saving to %s, networks %s, known cameras: %s",
+            "%s running: GUID %s, saving to %s, known cameras: %s",
             consts.PACKAGE,
             self.cfg.guid,
             self.cfg.download.destination,
-            ", ".join(str(n) for n in self.cfg.networks.nets),
             ", ".join(self.hosts) or "none yet",
         )
         try:
@@ -295,6 +306,8 @@ def supervisor(args: argparse.Namespace) -> tuple[Supervisor, logging.handlers.Q
     except OSError as e:
         raise config.ConfigError(f"{cfg.path or config.DEFAULT_PATH}: log_file {cfg.log_file}: {e.strerror}") from e
     log.debug("config: %s", cfg)
+    for key in cfg.retired:
+        log.warning("%s: ignoring the %s setting: %s; you can delete it", cfg.path, key, config.RETIRED[key])
     try:
         keep_guid(cfg)
     except BaseException:

@@ -8,6 +8,9 @@ pytest.importorskip("AppKit")
 if sys.platform != "darwin":
     pytest.skip("macOS menu bar", allow_module_level=True)
 
+from AppKit import NSAlert, NSAlertFirstButtonReturn, NSControlStateValueOff, NSControlStateValueOn  # noqa: E402
+
+from cannonball import config, consts  # noqa: E402
 from cannonball.menubar import TEXT, Icon, describe, icon  # noqa: E402
 from cannonball.status import LastSession, Snapshot, State  # noqa: E402
 
@@ -166,7 +169,7 @@ def test_about_reopens_one_panel_and_activates_the_app(monkeypatch):
 def test_waiting_shows_last_session():
     title, detail = describe(State.WAITING, Snapshot(last_session=LastSession(time.time(), 3)), None)
     assert title == TEXT[State.WAITING]
-    assert detail == TEXT["last"].format(count=3, ago=TEXT["just_now"])
+    assert detail == "Last: 3 images, just now"
 
 
 def test_receiving_counts_the_photo_in_progress():
@@ -212,3 +215,111 @@ def test_shimmer_keeps_the_size_and_sweeps():
     assert opacity(sweep[0]) > middle and opacity(sweep[-1]) > middle  # it enters and leaves at the edges
     over = [f for i, f in enumerate(sweep) if 0.2 < (i + 1) / (SHIMMER_FRAMES + 1) < 0.8]  # band center over the camera
     assert len({bytes(f.TIFFRepresentation()) for f in over}) == len(over)  # the band moves every frame
+
+
+
+class TickingAlert(NSAlert):  # a real alert that ticks its own checkbox instead of waiting for the user
+    tick = False
+    seen = None
+
+    def runModal(self):
+        box = self.suppressionButton()
+        TickingAlert.seen = (bool(self.showsSuppressionButton()), str(box.title()))
+        box.setState_(NSControlStateValueOn if TickingAlert.tick else NSControlStateValueOff)
+        return NSAlertFirstButtonReturn
+
+
+@pytest.mark.parametrize("ticked", [True, False])
+def test_notice_returns_whether_the_box_was_ticked(monkeypatch, ticked):
+    from cannonball import menubar
+
+    monkeypatch.setattr(TickingAlert, "tick", ticked)
+    monkeypatch.setattr(menubar, "NSAlert", TickingAlert)
+    monkeypatch.setattr(menubar, "NSApplication", SimpleNamespace(
+        sharedApplication=lambda: SimpleNamespace(activateIgnoringOtherApps_=lambda flag: None)))
+    assert menubar.notice("title", "body") is ticked
+    assert TickingAlert.seen == (True, TEXT["dont_tell_again"])
+
+
+def launch(cfg, monkeypatch, ticked=False, waited=consts.LOCAL_NETWORK_GRACE):
+    """A menu bar as at launch, *waited* seconds ago; returns it and the notices it shows."""
+    from cannonball import menubar
+
+    shown = []
+    monkeypatch.setattr(menubar, "notice", lambda title, body: shown.append((title, body)) or ticked)
+    bar = menubar.MenuBar.alloc().init()
+    bar.sup, bar.started, bar.retired_checked = SimpleNamespace(cfg=cfg, discovery=None), time.monotonic() - waited, False
+    return bar, shown
+
+
+@pytest.mark.parametrize("ticked", [True, False])
+def test_a_retired_setting_is_told_until_the_user_ticks_the_box(cfg_for, monkeypatch, ticked):
+    cfg = cfg_for(networks=["192.0.2.0/24"])  # as copied from the old README example
+    assert cfg.retired == ("networks",)
+    bar, shown = launch(cfg, monkeypatch, ticked)
+    bar.check_retired(Snapshot())
+    bar.check_retired(Snapshot())  # once per launch
+    assert len(shown) == 1
+    title, body = shown[0]
+    assert title == TEXT["retired_title"] and str(cfg.path) in body
+    assert TEXT["retired_setting"].format(key="networks", why=config.RETIRED["networks"]) in body
+    bar, shown = launch(cfg, monkeypatch)  # the next launch
+    bar.check_retired(Snapshot())
+    assert len(shown) == (0 if ticked else 1)
+
+
+def test_the_notice_waits_for_the_local_network_prompt(cfg_for, monkeypatch):
+    bar, shown = launch(cfg_for(networks=[]), monkeypatch, waited=0)
+    bar.check_retired(Snapshot())
+    bar.started -= consts.LOCAL_NETWORK_GRACE
+    bar.check_retired(Snapshot(refused=True))  # the Local Network alert comes first
+    assert shown == []
+    bar.check_retired(Snapshot())
+    assert len(shown) == 1
+
+
+def test_the_alert_timer_considers_the_notice(cfg_for, monkeypatch):
+    bar, shown = launch(cfg_for(networks=[]), monkeypatch)
+    bar.sup.status = SimpleNamespace(snapshot=Snapshot())
+    bar.thread = SimpleNamespace(is_alive=lambda: True)
+    bar.alert_flag = bar.sup.cfg.state_dir / consts.STATE_ALERTED
+    bar.checkAlerts_(None)
+    assert len(shown) == 1
+
+
+def test_suppressed_settings_add_up_across_launches(cfg_for, monkeypatch):
+    monkeypatch.setitem(config.RETIRED, "older", "it is gone too")
+    cfg = cfg_for(networks=[])
+    bar, _ = launch(cfg, monkeypatch, ticked=True)
+    bar.check_retired(Snapshot())  # ticked for networks
+    cfg.retired = ("networks", "older")
+    bar, shown = launch(cfg, monkeypatch, ticked=True)
+    bar.check_retired(Snapshot())
+    assert shown[0][0] == TEXT["retired_title"] and "older" in shown[0][1] and "networks:" not in shown[0][1]
+    bar, shown = launch(cfg, monkeypatch)
+    bar.check_retired(Snapshot())
+    assert shown == []
+
+
+@pytest.mark.parametrize("record", ['{"networks": true}', '"networks"', "[1, null]", "", "\xff", "[" * 10_000_000])
+def test_a_damaged_record_tells_again(cfg_for, monkeypatch, record):
+    cfg = cfg_for(networks=[])
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.state_dir / consts.STATE_RETIRED_SUPPRESSED).write_bytes(record.encode("latin-1"))
+    bar, shown = launch(cfg, monkeypatch)
+    bar.check_retired(Snapshot())
+    assert len(shown) == 1
+
+
+def test_a_record_that_cannot_be_written_is_logged(cfg_for, monkeypatch, caplog):
+    cfg = cfg_for(networks=[])
+    (cfg.state_dir / consts.STATE_RETIRED_SUPPRESSED).mkdir(parents=True)  # stands in for a full disk or a read-only folder
+    bar, shown = launch(cfg, monkeypatch, ticked=True)
+    bar.check_retired(Snapshot())
+    assert len(shown) == 1 and "cannot record the retired settings" in caplog.text
+
+
+def test_no_retired_settings_tell_nothing(cfg_for, monkeypatch):
+    bar, shown = launch(cfg_for(), monkeypatch)
+    bar.check_retired(Snapshot())
+    assert shown == []

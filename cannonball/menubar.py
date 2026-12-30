@@ -3,6 +3,7 @@
     python -m cannonball.menubar
 """
 
+import json
 import logging
 import threading
 import time
@@ -14,10 +15,12 @@ from AppKit import (
     NSAlert,
     NSAlertFirstButtonReturn,
     NSAlertStyleCritical,
+    NSAlertStyleInformational,
     NSApplication,
     NSApplicationActivationPolicyAccessory,
     NSColor,
     NSCompositingOperationDestinationOut,
+    NSControlStateValueOn,
     NSGradient,
     NSGraphicsContext,
     NSImage,
@@ -31,10 +34,10 @@ from AppKit import (
 from Foundation import NSURL, NSBundle, NSMakeRect, NSObject, NSRunLoop, NSRunLoopCommonModes, NSTimer
 from PyObjCTools import AppHelper
 
-from . import config, consts, localnet, services, updates
+from . import config, consts, disk, localnet, services, updates
 from .__main__ import Supervisor, arguments, supervisor
 from .about import AboutPanel
-from .status import Snapshot, State
+from .status import Snapshot, State, images
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +55,7 @@ TEXT = {
     State.CAMERA: "Connecting…",
     State.RECEIVING: "Transferring {n}…",
     State.DOWN: f"{consts.APP_NAME} is not running",
-    "last": "Last: {count} image(s), {ago}",
+    "last": "Last: {images}, {ago}",
     "error": "Last error: {error}",
     "open_folder": "Open Pictures Folder",
     "about": f"About {consts.APP_NAME}",
@@ -70,6 +73,12 @@ TEXT = {
     "open_settings": "Open System Settings",
     "restart": f"Restart {consts.APP_NAME}",
     "config_error_title": f"{consts.APP_NAME} cannot start",
+    "retired_title": f"{consts.APP_NAME} no longer uses a setting in your settings file",
+    "retired_title_many": f"{consts.APP_NAME} no longer uses some settings in your settings file",
+    "retired_body": "{settings}\n\nYour settings file is {path}.",
+    "retired_setting": "{key}: {why}. You can delete this setting.",
+    "ok": "OK",
+    "dont_tell_again": "Don't tell me again",
 }
 ERROR_CHARS = 100
 MINUTE, HOUR, DAY = 60, 3600, 86400
@@ -150,7 +159,7 @@ def describe(state: State, st: Snapshot, problem: str | None) -> tuple[str, str]
     if st.error:
         return title, TEXT["error"].format(error=st.error[:ERROR_CHARS])
     last = st.last_session
-    return title, TEXT["last"].format(count=last.count, ago=ago(last.time)) if last else ""
+    return title, TEXT["last"].format(images=images(last.count), ago=ago(last.time)) if last else ""
 
 
 class MenuBar(NSObject):
@@ -173,6 +182,7 @@ class MenuBar(NSObject):
         self.animation = None  # NSTimer that advances the shimmer frames; None unless the shimmer is shown
         self.shown = None  # Icon now in the menu bar; None before the first show()
         self.problem = services.open_at_login()
+        self.retired_checked = False  # the retired-settings notice is considered once per launch
 
         # Square, fixed width: each image change in a variable-length item makes the menu bar
         # lay out again, which the shimmer would do 20 times a second.
@@ -192,8 +202,14 @@ class MenuBar(NSObject):
         self.item.setMenu_(menu)
 
         self.refresh_(None)
-        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+        refresh = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
             consts.MENU_REFRESH_SECONDS, self, "refresh:", None, True
+        )
+        NSRunLoop.currentRunLoop().addTimer_forMode_(refresh, NSRunLoopCommonModes)  # also while the menu or an alert is open
+        # Alerts come from a timer of their own in the default mode only: never from inside the
+        # open menu, and never twice at once, since a timer does not fire during its own alert.
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            consts.MENU_REFRESH_SECONDS, self, "checkAlerts:", None, True
         )
         return self
 
@@ -215,7 +231,11 @@ class MenuBar(NSObject):
         self.status_line.setTitle_(title)
         self.detail_line.setTitle_(detail)
         self.detail_line.setHidden_(not detail)
-        self.check_local_network(state, st)
+
+    def checkAlerts_(self, _timer) -> None:
+        st = self.sup.status.snapshot
+        self.check_local_network(st.state if self.thread.is_alive() else State.DOWN, st)
+        self.check_retired(st)
 
     @objc.python_method
     def show(self, wanted: Icon) -> None:
@@ -262,6 +282,23 @@ class MenuBar(NSObject):
         else:
             self.restart()
 
+    @objc.python_method
+    def check_retired(self, st: Snapshot) -> None:
+        """Once per launch, alert the user to the retired settings in their file, except those they
+        ticked "Don't tell me again" for. Waits, like check_local_network, for the macOS Local Network prompt."""
+        if self.retired_checked or self.blocked(st) or time.monotonic() - self.started < consts.LOCAL_NETWORK_GRACE:
+            return
+        self.retired_checked = True
+        cfg = self.sup.cfg
+        suppressed = _suppressed(cfg)
+        keys = [k for k in cfg.retired if k not in suppressed]
+        if not keys:
+            return
+        settings = "\n".join(TEXT["retired_setting"].format(key=k, why=config.RETIRED[k]) for k in keys)
+        title = TEXT["retired_title"] if len(keys) == 1 else TEXT["retired_title_many"]
+        if notice(title, TEXT["retired_body"].format(settings=settings, path=cfg.path)):
+            _suppress(cfg, suppressed | set(keys))
+
     def openFolder_(self, _) -> None:
         folder = self.sup.cfg.download.destination
         folder.mkdir(parents=True, exist_ok=True)
@@ -300,14 +337,46 @@ class MenuBar(NSObject):
 
 def alert(title: str, body: str, *buttons: str) -> int:
     """Show a critical alert in front of other apps; return the index of the button clicked."""
+    panel = _panel(NSAlertStyleCritical, title, body, buttons)
+    return panel.runModal() - NSAlertFirstButtonReturn
+
+
+def notice(title: str, body: str) -> bool:
+    """Show an informational alert with a "Don't tell me again" checkbox; return whether the user ticked it."""
+    panel = _panel(NSAlertStyleInformational, title, body, [TEXT["ok"]])
+    panel.setShowsSuppressionButton_(True)
+    panel.suppressionButton().setTitle_(TEXT["dont_tell_again"])
+    panel.runModal()
+    return panel.suppressionButton().state() == NSControlStateValueOn
+
+
+def _panel(style: int, title: str, body: str, buttons) -> NSAlert:
     panel = NSAlert.alloc().init()
-    panel.setAlertStyle_(NSAlertStyleCritical)
+    panel.setAlertStyle_(style)
     panel.setMessageText_(title)
     panel.setInformativeText_(body)
     for button in buttons:
         panel.addButtonWithTitle_(button)
-    NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-    return panel.runModal() - NSAlertFirstButtonReturn
+    NSApplication.sharedApplication().activateIgnoringOtherApps_(True)  # a menu bar app's alert opens behind the frontmost app otherwise
+    return panel
+
+
+def _suppressed(cfg: config.Config) -> set[str]:
+    """The retired settings the user ticked "Don't tell me again" for; none if the record is unreadable."""
+    try:
+        keys = json.loads((cfg.state_dir / consts.STATE_RETIRED_SUPPRESSED).read_text())
+    except (OSError, ValueError, RecursionError):
+        return set()
+    return {k for k in keys if isinstance(k, str)} if isinstance(keys, list) else set()
+
+
+def _suppress(cfg: config.Config, keys: set[str]) -> None:
+    """Record *keys* as suppressed; if that fails the user is told again next launch."""
+    path = cfg.state_dir / consts.STATE_RETIRED_SUPPRESSED
+    try:
+        disk.replace_text(path, json.dumps(sorted(keys)))
+    except OSError as e:
+        log.warning("%s: cannot record the retired settings not to mention again: %s", path, e.strerror)
 
 
 def main() -> None:

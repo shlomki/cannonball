@@ -45,8 +45,7 @@ connecting and the log says "pairing GUID changed", pair the camera again.
 Optional, in `~/.config/cannonball/config.toml`:
 
 ```toml
-hosts = ["192.168.1.50"]       # the camera's address, if fixed; Cannonball then finds it faster
-networks = ["192.168.1.0/24"]  # where Cannonball works; default: private and link-local ranges
+hosts = ["192.168.1.50"]  # the camera's IPv4 address, if fixed; Cannonball then finds it faster
 
 [download]
 destination = "~/Pictures"
@@ -54,6 +53,7 @@ subfolder = "{date:%Y_%m_%d}"  # by capture date; "" for none
 ```
 
 Every setting is in [`cannonball/defaults.toml`](https://github.com/thomergil/cannonball/blob/main/cannonball/defaults.toml).
+An old `networks` setting is ignored and can be deleted; Cannonball finds the local network itself.
 Restart Cannonball after a change (Linux: `systemctl --user restart cannonball`). Logs: `~/Library/Logs/cannonball.log` (macOS),
 `~/.local/state/cannonball/cannonball.log` (Linux).
 
@@ -68,8 +68,19 @@ Restart Cannonball after a change (Linux: `systemctl --user restart cannonball`)
   icon on the camera flickers. While the camera is on the network but not sending
   photos, the menu bar camera is partly faded and holds still.
 - The camera decides which photos to send (Image sending options).
-- Any device on `networks` can pose as the camera. Cannonball writes only plain
-  files inside the download folder, and on macOS opens no listening sockets.
+- The camera and this computer must be on the same Wi-Fi or Ethernet network.
+  Cannonball finds that network itself. It cannot reach a camera through a VPN.
+  It also does not work while the computer has only a self-assigned address
+  (169.254.x.x), which happens when the network gives it no address.
+- Cannonball announces itself, with your pairing GUID, on every Wi-Fi or
+  Ethernet network the computer joins, including shared ones such as a hotel's.
+  Any device on such a network can see the GUID and pose as the camera.
+  Cannonball writes only plain files inside the download folder, and on macOS
+  opens no listening sockets.
+- On Linux with avahi-daemon running, Avahi decides where Cannonball is
+  announced: by default on every interface except loopback and point-to-point
+  links, so container and VM bridges too. Limit it with `allow-interfaces` in
+  `avahi-daemon.conf`.
 
 ## Development
 

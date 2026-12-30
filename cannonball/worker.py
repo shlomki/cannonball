@@ -28,7 +28,7 @@ from . import canon, consts, disk
 from .canon import RC_OK
 from .config import Config
 from .ptpip import Client, Keepalive, ProtocolError
-from .status import Event, Progress
+from .status import Event, Progress, images
 
 log = logging.getLogger("cannonball.worker")
 
@@ -273,7 +273,7 @@ class Session:
                 _, events = self.op(canon.GET_EVENT)
                 self.log_data(canon.GET_EVENT, events)
 
-            log.info("%s: nothing more to send; %d image(s) received", self.host, count)
+            log.info("%s: nothing more to send; %s received", self.host, images(count))
             self.notify(Progress(Event.FINISHED, count=count))
             for code, params in canon.FINISH:  # sent in full whatever the response codes
                 rc, _, _ = c.op(code, *params)

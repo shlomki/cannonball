@@ -1,3 +1,4 @@
+import ipaddress
 import os
 import sys
 import threading
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import GUID, make_config
 
-from cannonball import consts, discovery
+from cannonball import consts, discovery, lan
 
 
 def test_computer_txt():
@@ -20,25 +21,27 @@ def test_computer_txt():
 @pytest.fixture
 def found(tmp_path):
     seen = []
-    cfg = make_config(tmp_path, networks=["192.168.0.0/16"])
-    return discovery.ZeroconfDiscovery(cfg, lambda address, txt: seen.append(address)), seen  # not started
+    d = discovery.ZeroconfDiscovery(make_config(tmp_path), lambda address, txt: seen.append(address))  # not started
+    d.lan = lan.Lan({4: "10.8.0.10"}, (ipaddress.IPv4Network("10.8.0.0/23"),))
+    return d, seen
 
 
 def test_only_cameras_paired_with_us(found):
     d, seen = found
-    d.found("192.168.0.50", {consts.CAMERA_TXT_PAIRED_GUID: str(GUID).upper()})
-    d.found("192.168.0.51", {consts.CAMERA_TXT_PAIRED_GUID: str(uuid.uuid4())})
-    d.found("192.168.0.52", {consts.COMPUTER_TXT_GUID: str(GUID)})  # a computer, not a camera
-    assert seen == ["192.168.0.50"]
+    d.found("10.8.0.50", {consts.CAMERA_TXT_PAIRED_GUID: str(GUID).upper()})
+    d.found("10.8.0.51", {consts.CAMERA_TXT_PAIRED_GUID: str(uuid.uuid4())})
+    d.found("10.8.0.52", {consts.COMPUTER_TXT_GUID: str(GUID)})  # a computer, not a camera
+    assert seen == ["10.8.0.50"]
 
 
-def test_only_cameras_on_our_networks(found):
+def test_only_cameras_on_the_local_network(found):
     d, seen = found
     paired = {consts.CAMERA_TXT_PAIRED_GUID: str(GUID).lower()}
     d.found("198.51.100.25", paired)
-    d.found("10.0.0.5", paired)  # private, but not configured here
-    d.found("192.168.1.9", paired)
-    assert seen == ["192.168.1.9"]
+    d.found("10.0.0.5", paired)  # private, but not this computer's network
+    d.found("10.8.2.9", paired)  # just outside the /23
+    d.found("10.8.1.9", paired)
+    assert seen == ["10.8.1.9"]
 
 
 def test_avahi_parsable_output():
@@ -54,10 +57,10 @@ def test_mac_round_trip(tmp_path):
     """Publish a camera-like record through mDNSResponder and find it again."""
     from cannonball import dnssd
 
-    cfg = make_config(tmp_path, networks=["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"])
-    interfaces = sorted(cfg.networks.interfaces())
+    cfg = make_config(tmp_path)
+    interfaces = sorted(lan.current().interfaces)
     if not interfaces:
-        pytest.skip("no interface on a private network")
+        pytest.skip("no Wi-Fi or Ethernet network")
     seen = threading.Event()
     addresses = []
 
@@ -66,15 +69,15 @@ def test_mac_round_trip(tmp_path):
         seen.set()
 
     finder = discovery.MacDiscovery(cfg, on_camera)
-    finder.start()
+    finder.start(lan.current())
     service = dnssd.Service()
     camera = dnssd.Registration(service, f"cannonball-test-{uuid.uuid4().hex[:8]}", 15740,
                                 {consts.CAMERA_TXT_PAIRED_GUID: str(GUID).upper()}, interfaces)
     camera.start()
     try:
         assert seen.wait(10), "record not found"
-        assert all(a in cfg.networks for a in addresses)
-        assert finder.alive()
+        assert all(a in finder.lan for a in addresses)
+        assert finder.alive(lan.current())
     finally:
         camera.stop()
         service.close()
@@ -101,32 +104,33 @@ class Recorder(discovery.Discovery):
         self.calls.append("close")
 
 
-def test_restarts_when_the_interfaces_change(tmp_path, monkeypatch):
-    cfg = make_config(tmp_path)
-    now = {}
-    monkeypatch.setattr(type(cfg.networks), "interfaces", lambda self: dict(now))
-    d = Recorder(cfg)
-    d.start()  # before Wi-Fi is up
-    assert d.alive()
-    now[4] = "192.168.1.20"  # joined a network
-    assert not d.alive()
-    d.restart()
-    assert d.alive() and d.calls == ["start", "close", "start"] and d.interfaces == {4: "192.168.1.20"}
-    now[4] = "192.168.1.21"  # a new address on the same interface
-    assert not d.alive()
-    d.restart()
+def test_restarts_when_the_local_network_changes(tmp_path):
+    d = Recorder(make_config(tmp_path))
+    offline = lan.Lan({}, ())
+    d.start(offline)  # before Wi-Fi is up
+    assert d.alive(offline)
+    joined = lan.Lan({4: "10.9.1.20"}, (ipaddress.IPv4Network("10.9.1.0/24"),))
+    assert not d.alive(joined)
+    d.restart(joined)
+    assert d.alive(joined) and d.calls == ["start", "close", "start"] and d.lan == joined
+    readdressed = lan.Lan({4: "10.9.1.21"}, joined.networks)  # a new address on the same interface
+    assert not d.alive(readdressed)
+    widened = lan.Lan(joined.interfaces, (ipaddress.IPv4Network("10.9.0.0/23"),))  # same address, wider subnet
+    assert not d.alive(widened)
+    d.restart(widened)
+    assert "10.9.0.9" in d.lan
     d.healthy = False
-    assert not d.alive()
+    assert not d.alive(widened)
 
 
-def test_zeroconf_waits_quietly_for_an_interface(tmp_path, monkeypatch, caplog):
+def test_zeroconf_waits_quietly_for_an_interface(tmp_path, caplog):
     cfg = make_config(tmp_path)
-    monkeypatch.setattr(type(cfg.networks), "interfaces", lambda self: {})
+    offline = lan.Lan({}, ())
     d = discovery.ZeroconfDiscovery(cfg, lambda address, txt: None)
-    d.start()
-    assert d.alive()  # nothing to restart until an interface appears
+    d.start(offline)
+    assert d.alive(offline)  # nothing to restart until an interface appears
     d.announce()
-    assert caplog.text.count("no network interface") == 1
+    assert caplog.text.count("no Wi-Fi or Ethernet network") == 1
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="mDNSResponder")

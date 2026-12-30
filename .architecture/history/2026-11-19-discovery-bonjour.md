@@ -7,8 +7,8 @@
 - Camera's own record (`tid.canon.com` = pairing GUID) is not always published after it has found the computer. So camera addresses come from three sources: config `hosts`, discovery, `state_dir/hosts.json` (remembered). Detection speed target: seconds, not 30 s (owner) — ping every `poll_interval` (1 s); a discovery result wakes the supervisor loop.
 - GUID reuse: if the camera was paired with Canon ITU2 on this Mac, use ITU2's `ITU-initiatorGUID` from its plist so no re-pairing is needed; the announced non-config GUID is stored so the pairing survives ITU2's removal (2026-12-29-pairing-guid).
 - Observed (90D, 2026-12-29): with nothing left to send, the camera does not join Wi-Fi at all; "camera not on the network" after a full sync is normal.
-- Backends: macOS → mDNSResponder via ctypes `dnssd.py` (opens no sockets of its own); Linux → Avahi CLI tools when avahi-daemon runs; else python-zeroconf bound to `networks` interfaces.
-- Default scope: private ranges only; configurable `networks` (owner: announce, browse, and accept cameras only on well-known local networks by default).
+- Backends: macOS → mDNSResponder via ctypes `dnssd.py` (opens no sockets of its own); Linux → Avahi CLI tools when avahi-daemon runs; else python-zeroconf bound to the local network's interfaces.
+- Scope: the local network found by `lan`, no setting (2026-12-29-local-network-scope; replaced the private-ranges `networks` default).
 
 ## Dead ends (do not retry)
 - python-zeroconf's own responder on macOS: camera ignores records answered by a second responder; must go through mDNSResponder.

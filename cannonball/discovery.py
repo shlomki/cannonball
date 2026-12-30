@@ -12,7 +12,7 @@ Both sides publish SERVICE_TYPE:
 Announcing and browsing go through the system's mDNS service where there is
 one (mDNSResponder on macOS, Avahi on Linux): on macOS the camera ignores
 records answered by a second responder. python-zeroconf is the fallback.
-Cameras are accepted only on the configured networks; this computer is
+Cameras are accepted only on the local network (lan.py); this computer is
 announced only there too, except with Avahi, whose own interface settings
 decide where it announces.
 """
@@ -28,7 +28,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 
-from . import consts
+from . import consts, lan
 from .config import Config
 
 log = logging.getLogger(__name__)
@@ -42,38 +42,40 @@ def computer_txt(guid: str, name: str) -> dict[str, str]:
 
 
 class Discovery(ABC):
-    """Announce this computer and report paired cameras on the configured networks."""
+    """Announce this computer and report paired cameras on the local network."""
 
     def __init__(self, cfg: Config, on_camera: OnCamera):
         self.cfg = cfg
         self.guid = str(cfg.guid).upper()
         self.txt = computer_txt(str(cfg.guid), cfg.name)
         self._on_camera = on_camera
-        self.interfaces: dict[int, str] = {}  # if_index -> IPv4 on cfg.networks at the last start()
+        self.lan = lan.Lan({}, ())  # the local network at the last start()
 
     def found(self, address: str, txt: dict[str, str]) -> None:
-        """Pass on a record if it is a camera paired with us, on our networks."""
+        """Pass on a record if it is a camera paired with us, on the local network."""
         if txt.get(consts.CAMERA_TXT_PAIRED_GUID, "").upper() != self.guid:
             return  # another computer's record, or a camera paired elsewhere
-        if address not in self.cfg.networks:
-            log.warning("ignoring camera at %r: outside the configured networks", address)
+        if address not in self.lan:
+            log.warning("ignoring camera at %r: not on the local network (%s)", address, self.lan.describe())
             return
         self._on_camera(address, txt)
 
-    def start(self) -> None:
-        """Start looking for cameras, on the interfaces now on the configured networks."""
-        self.interfaces = self.cfg.networks.interfaces()
-        if not self.interfaces:
-            log.warning("no network interface on the configured networks")
+    def start(self, local: lan.Lan) -> None:
+        """Start looking for cameras on *local*, the local network now."""
+        self.lan = local
+        if self.lan.networks:
+            log.info("local network: %s", self.lan.describe())
+        else:
+            log.warning("%s yet", self.lan.describe())
         self._start()
 
-    def alive(self) -> bool:
-        """False when announcing or browsing has failed or the interfaces have changed; the caller then calls restart()."""
-        return self.interfaces == self.cfg.networks.interfaces() and self._healthy()
+    def alive(self, local: lan.Lan) -> bool:
+        """False when announcing or browsing has failed or the local network is no longer *local*; the caller then calls restart()."""
+        return self.lan == local and self._healthy()
 
     @abstractmethod
     def _start(self) -> None:
-        """Start browsing on self.interfaces; announcing starts with announce()."""
+        """Start browsing on self.lan; announcing starts with announce()."""
 
     @abstractmethod
     def _healthy(self) -> bool:
@@ -87,10 +89,10 @@ class Discovery(ABC):
     def close(self) -> None:
         """Stop everything."""
 
-    def restart(self) -> None:
-        """Start over after a failure; announcing resumes with the next announce()."""
+    def restart(self, local: lan.Lan) -> None:
+        """Start over on *local* after a failure or a network change; announcing resumes with the next announce()."""
         self.close()
-        self.start()
+        self.start(local)
 
     def denied(self) -> bool:
         """True while the system refuses this program Local Network access."""
@@ -116,7 +118,7 @@ class MacDiscovery(Discovery):
         return self.denied_at is not None and time.monotonic() - self.denied_at < consts.LOCAL_NETWORK_RECHECK
 
     def _start(self) -> None:
-        interfaces = sorted(self.interfaces)
+        interfaces = sorted(self.lan.interfaces)
         self.denied_at = None  # the new browse finds out again
         self.service = self.dnssd.Service(self._denied)
         self.registration = self.dnssd.Registration(self.service, self.cfg.name, self.cfg.announce_port, self.txt, interfaces)
@@ -213,7 +215,7 @@ class AvahiDiscovery(Discovery):
 
 
 class ZeroconfDiscovery(Discovery):
-    """python-zeroconf's own responder, bound to the interfaces on our networks."""
+    """python-zeroconf's own responder, bound to the local network's interfaces."""
 
     def __init__(self, cfg: Config, on_camera: OnCamera):
         super().__init__(cfg, on_camera)
@@ -223,9 +225,9 @@ class ZeroconfDiscovery(Discovery):
     def _start(self) -> None:
         from zeroconf import IPVersion, ServiceBrowser, Zeroconf
 
-        if not self.interfaces:
+        if not self.lan.interfaces:
             return  # alive() notices when one appears
-        self.zc = Zeroconf(interfaces=list(self.interfaces.values()), ip_version=IPVersion.V4Only)
+        self.zc = Zeroconf(interfaces=list(self.lan.interfaces.values()), ip_version=IPVersion.V4Only)
         ServiceBrowser(self.zc, f"{consts.SERVICE_TYPE}.{consts.SERVICE_DOMAIN}", handlers=[self._changed])
 
     def _changed(self, zeroconf, service_type, name, state_change) -> None:
@@ -252,7 +254,7 @@ class ZeroconfDiscovery(Discovery):
             f"{self.cfg.name}.{consts.SERVICE_TYPE}.{consts.SERVICE_DOMAIN}",
             port=self.cfg.announce_port,
             server=f"{self.cfg.name}.{consts.SERVICE_DOMAIN}",
-            parsed_addresses=list(self.interfaces.values()),
+            parsed_addresses=list(self.lan.interfaces.values()),
             properties=self.txt,
         )
         self.zc.register_service(self.info, allow_name_change=True)
@@ -263,7 +265,7 @@ class ZeroconfDiscovery(Discovery):
         self.info = None
 
     def _healthy(self) -> bool:
-        return self.zc is not None or not self.interfaces
+        return self.zc is not None or not self.lan.interfaces
 
     def close(self) -> None:
         self._withdraw()

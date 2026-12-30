@@ -43,7 +43,6 @@ def test_defaults(tmp_path):
     assert cfg.download.chunk_size == defaults()["download"]["chunk_size_mb"] * 1024 * 1024
     assert cfg.port == defaults()["port"]
     assert cfg.timing.op_timeout == defaults()["timing"]["op_timeout"]
-    assert [str(n) for n in cfg.networks.nets] == defaults()["networks"]
 
 
 def test_without_a_file(tmp_path, monkeypatch):
@@ -68,8 +67,6 @@ def test_unknown_setting_is_an_error(tmp_path, raw):
 @pytest.mark.parametrize(
     "raw",
     [
-        {"networks": ["not a network"]},
-        {"networks": "192.168.0.0/16"},
         {"hosts": "192.168.1.50"},
         {"hosts": [5]},
         {"timing": {"op_timeout": "soon"}},
@@ -131,20 +128,19 @@ def test_whole_numbers_are_accepted_for_seconds(tmp_path):
     assert load(tmp_path, {"timing": {"op_timeout": 3}}).timing.op_timeout == 3.0
 
 
-def test_networks(tmp_path):
-    cfg = load(tmp_path, {})
-    for inside in ["192.168.0.50", "10.1.2.3", "172.16.0.1", "172.31.255.255", "169.254.9.9"]:
-        assert inside in cfg.networks
-    for outside in ["198.51.100.25", "172.32.0.1", "8.8.8.8", "127.0.0.1", "not an address"]:
-        assert outside not in cfg.networks
-    narrow = load(tmp_path, {"networks": ["10.20.0.0/23"]})
-    assert "10.20.1.50" in narrow.networks and "10.0.0.1" not in narrow.networks
+def test_retired_networks_setting_is_ignored(tmp_path):
+    assert load(tmp_path, {"networks": ["10.20.0.0/23"]}).retired == ("networks",)
+    assert load(tmp_path, {}).retired == ()
 
 
-def test_interfaces_are_on_the_networks(tmp_path):
-    cfg = load(tmp_path, {})
-    assert all(address in cfg.networks for address in cfg.networks.interfaces().values())
-    assert load(tmp_path, {"networks": ["203.0.113.0/24"]}).networks.interfaces() == {}
+def test_retired_setting_is_logged(tmp_path, fresh_logging):
+    from cannonball.__main__ import arguments, supervisor
+
+    log = tmp_path / "cannonball.log"
+    start(tmp_path, {"log_file": str(log), "networks": ["10.20.0.0/23"]})
+    sup, listener = supervisor(arguments(["-c", str(tmp_path / "config.toml")]))
+    listener.stop()
+    assert "ignoring the networks setting: Cannonball finds the local network itself; you can delete it" in log.read_text()
 
 
 def start(tmp_path, raw):
@@ -363,7 +359,7 @@ def test_readme_example_loads(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text(tomli_w.dumps({"state_dir": str(tmp_path)}) + example)
     cfg = config.load(path)
-    assert cfg.hosts == ["192.168.1.50"] and "192.168.1.50" in cfg.networks
+    assert cfg.hosts == ["192.168.1.50"]
 
 
 @pytest.mark.parametrize(

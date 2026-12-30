@@ -1,6 +1,5 @@
 """Configuration: defaults.toml, overridden key by key by the user's file."""
 
-import ipaddress
 import logging
 import math
 import os
@@ -12,8 +11,6 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePath
-
-import ifaddr
 
 from . import consts, disk, ptpip
 
@@ -73,29 +70,10 @@ class Timing:
     ping_timeout: float
 
 
-@dataclass(frozen=True)
-class Networks:
-    """The networks Cannonball works on."""
-
-    nets: tuple[ipaddress.IPv4Network, ...]
-
-    def __contains__(self, address: str) -> bool:
-        try:
-            ip = ipaddress.ip_address(address)
-        except ValueError:
-            return False
-        return any(ip in net for net in self.nets)
-
-    def interfaces(self) -> dict[int, str]:
-        """This computer's interfaces on these networks: index -> IPv4 address."""
-        return {a.index: ip.ip for a in ifaddr.get_adapters() for ip in a.ips if isinstance(ip.ip, str) and ip.ip in self}
-
-
 @dataclass
 class Config:
     download: Download
     hosts: list[str]
-    networks: Networks
     name: str
     guid: uuid.UUID
     advertise: bool
@@ -108,6 +86,7 @@ class Config:
     ping_misses: int
     keepalive_misses: int
     path: Path | None = None  # the user's file, if there is one
+    retired: tuple[str, ...] = ()  # settings in the user's file that Cannonball no longer uses
     guid_configured: bool = False  # guid comes from the config file, so it is not stored
 
 
@@ -157,6 +136,10 @@ def store_guid(cfg: "Config") -> uuid.UUID | None:
         return None
     disk.replace_text(cfg.state_dir / consts.STATE_GUID, f"{cfg.guid}\n")
     return stored
+
+
+# Top-level settings Cannonball no longer uses -> why. Ignored, so an old config file still works.
+RETIRED = {"networks": f"{consts.APP_NAME} finds the local network itself"}
 
 
 def _merge(base: dict, override: dict, where: str = "") -> dict:
@@ -247,6 +230,7 @@ def load(path: Path | None = None) -> Config:
     path = path or DEFAULT_PATH
     try:
         user = tomllib.loads(path.read_text()) if path.exists() else {}
+        retired = tuple(key for key in RETIRED if user.pop(key, None) is not None)
         raw = _merge(tomllib.loads(DEFAULTS.read_text()), user)
         _check_ranges(raw)
         download = Download(**{**raw["download"], "destination": _path(raw["download"]["destination"])})
@@ -254,7 +238,6 @@ def load(path: Path | None = None) -> Config:
             raise ValueError(f"download.destination must be an absolute path or start with ~, not {raw['download']['destination']!r}")
         download.folder(datetime.now())
         state_dir = _path(raw["state_dir"])
-        networks = Networks(tuple(ipaddress.IPv4Network(n) for n in raw["networks"]))
         # ITU2's GUID while its preferences exist, so a pairing made with ITU2 works as is.
         guid = uuid.UUID(raw["guid"]) if raw["guid"] else _itu2_guid() or _stored_guid(state_dir) or uuid.uuid4()
         log_level = raw["log_level"].upper()
@@ -265,7 +248,6 @@ def load(path: Path | None = None) -> Config:
     return Config(
         download=download,
         hosts=raw["hosts"],
-        networks=networks,
         name=raw["name"] or socket.gethostname().split(".")[0],
         guid=guid,
         guid_configured=bool(raw["guid"]),
@@ -279,4 +261,5 @@ def load(path: Path | None = None) -> Config:
         ping_misses=raw["ping_misses"],
         keepalive_misses=raw["keepalive_misses"],
         path=path if path.exists() else None,
+        retired=retired,
     )

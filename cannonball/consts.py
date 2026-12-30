@@ -38,6 +38,7 @@ ITU2_GUID_KEY = "ITU-initiatorGUID"
 STATE_GUID = "guid"
 STATE_ALERTED = "local-network-alert-shown"  # present once the Local Network dialog was shown; removed when a session connects
 STATE_HOSTS = "hosts.json"
+STATE_RETIRED_SUPPRESSED = "retired-settings-suppressed.json"  # JSON list of the retired settings the user ticked "Don't tell me again" for
 STATE_PARTIAL = "partial"  # path of the temp file being written, so the next session can remove it if this one is killed
 
 # Status shown by the menu bar.

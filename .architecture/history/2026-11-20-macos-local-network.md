@@ -7,6 +7,7 @@ Owner intent: "No Terminal, no shell, just an elegant thing in the background th
 - One app (`Cannonball.app`, `LSUIElement`), supervisor on a thread inside it; login via `SMAppService.mainAppService`. Reason (Apple TN3179): macOS asks for Local Network permission only for an app the user opens.
 - Trigger the system prompt at launch by UDP `connect` to a known camera address (no traffic sent) — `localnet.request`.
 - Detect refusal two ways: DNS-SD `kDNSServiceErr_PolicyDenied` (-65570) and worker connect `EHOSTUNREACH` while the camera answers pings. Show one alert (Open System Settings / Restart), after a 30 s grace for the system prompt; flag file prevents repeats; cleared after a session reaches RECEIVING.
+- Third modal, owner-requested: retired-settings notice with "Don't tell me again", waits for the same grace (2026-12-29-local-network-scope).
 - Bundle id `com.thomergil.cannonball`; standard `en.lproj/InfoPlist.strings` (macOS reads the app name and usage text for the Local Network prompt from it).
 - Build script unregisters (lsregister -u) and deletes its intermediate `.app` copies.
 

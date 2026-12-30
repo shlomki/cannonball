@@ -6,6 +6,11 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 
+def images(count: int) -> str:
+    """*count* in words, as the log and the menu bar show it: "1 image", "7 images"."""
+    return f"{count} image" if count == 1 else f"{count} images"
+
+
 class State(StrEnum):
     WAITING = "waiting"  # for the camera
     CAMERA = "camera"  # on the network, connecting
