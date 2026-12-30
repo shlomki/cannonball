@@ -38,8 +38,6 @@ Optional, in `~/.config/cannonball/config.toml`; every setting is in
 [defaults.toml](https://github.com/thomergil/cannonball/blob/main/cannonball/defaults.toml):
 
 ```toml
-hosts = ["192.168.1.50"]  # the camera's address, if fixed
-
 [download]
 destination = "~/Pictures"
 ```

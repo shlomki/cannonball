@@ -358,8 +358,7 @@ def test_readme_example_loads(tmp_path):
     example = re.search(r"```toml\n(.*?)```", readme, re.S).group(1)
     path = tmp_path / "config.toml"
     path.write_text(tomli_w.dumps({"state_dir": str(tmp_path)}) + example)
-    cfg = config.load(path)
-    assert cfg.hosts == ["192.168.1.50"]
+    assert config.load(path).download.destination == config.Path("~/Pictures").expanduser()
 
 
 @pytest.mark.parametrize(
