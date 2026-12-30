@@ -3,117 +3,71 @@
 # Cannonball
 
 Saves the photos a Canon EOS camera sends with **Auto send images to computer**.
-A replacement for Canon Image Transfer Utility 2, for macOS and Linux. Tested
-with an EOS 90D.
+Replaces Canon Image Transfer Utility 2 on macOS and Linux.
 
 <a href="https://www.buymeacoffee.com/thomer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" width="170"></a>
 
 ## Install
 
 **macOS 13+, Apple Silicon:** download
-[Cannonball.dmg](https://github.com/thomergil/cannonball/releases/latest/download/Cannonball.dmg)
-([SHA-256](https://github.com/thomergil/cannonball/releases/latest/download/Cannonball.dmg.sha256)), drag
-Cannonball to Applications, open it, and allow local network access. It lives
-in the menu bar, opens at login, and checks for updates by itself; choose Check
-for Updates… in its menu to check right away. Or with Homebrew:
+[Cannonball.dmg](https://github.com/thomergil/cannonball/releases/latest/download/Cannonball.dmg),
+drag it to Applications, open it and allow local network access. Or:
 
 ```sh
 brew tap thomergil/tap
-brew trust --cask thomergil/tap/cannonball   # Homebrew asks before loading a cask from a tap
+brew trust --cask thomergil/tap/cannonball
 brew install --cask thomergil/tap/cannonball
 ```
 
-**Linux** (Python 3.11+, systemd; uses avahi-daemon if it is running, otherwise python-zeroconf):
+**Linux** (Python 3.11+, systemd):
 
 ```sh
 uv tool install cannonball-eos   # or: pipx install cannonball-eos
-cannonball --install-service     # runs it now and at login
+cannonball --install-service
 ```
 
 ## Pair the camera
 
-With Cannonball running, on the camera: **Wireless settings > Wi-Fi function >
-Auto send images to computer > Auto send: Enable**, then pick your network and
-this computer. Switch the camera off and on; from then on it sends new photos
-each time it is switched on. A pairing made with Canon's utility on this Mac
-works as is. It keeps working after you remove Canon's utility if Cannonball
-ran at least once while the utility was installed. If the camera stops
-connecting and the log says "pairing GUID changed", pair the camera again.
+On the camera: **Wireless settings > Wi-Fi function > Auto send images to
+computer > Auto send: Enable**, then pick your network and this computer.
+Switch the camera off and on. A pairing made with Canon's utility keeps working.
 
 ## Configure
 
-Optional, in `~/.config/cannonball/config.toml`:
+Optional, in `~/.config/cannonball/config.toml`; every setting is in
+[defaults.toml](https://github.com/thomergil/cannonball/blob/main/cannonball/defaults.toml):
 
 ```toml
-hosts = ["192.168.1.50"]  # the camera's IPv4 address, if fixed; Cannonball then finds it faster
+hosts = ["192.168.1.50"]  # the camera's address, if fixed
 
 [download]
 destination = "~/Pictures"
-subfolder = "{date:%Y_%m_%d}"  # by capture date; "" for none
 ```
 
-Every setting is in [`cannonball/defaults.toml`](https://github.com/thomergil/cannonball/blob/main/cannonball/defaults.toml).
-An old `networks` setting is ignored and can be deleted; Cannonball finds the local network itself.
-Restart Cannonball after a change (Linux: `systemctl --user restart cannonball`). Logs: `~/Library/Logs/cannonball.log` (macOS),
-`~/.local/state/cannonball/cannonball.log` (Linux).
+Logs: `~/Library/Logs/cannonball.log` (macOS), `~/.local/state/cannonball/cannonball.log` (Linux).
 
 ## Notes
 
-- A photo is confirmed to the camera only once it is on disk; an interrupted one
-  is sent again, from the start.
-- The camera's Wi-Fi is fickle: a transfer can take two or three tries. If it
-  fails, switch the camera off, wait a few seconds, switch it on, and wait 30
-  seconds; the first photo can take that long to start.
-- While photos are coming in, the menu bar camera shimmers and the red camera
-  icon on the camera flickers. While the camera is on the network but not sending
-  photos, the menu bar camera is partly faded and holds still.
-- The camera decides which photos to send (Image sending options).
-- The camera and this computer must be on the same Wi-Fi or Ethernet network.
-  Cannonball finds that network itself. It cannot reach a camera through a VPN.
-  It also does not work while the computer has only a self-assigned address
-  (169.254.x.x), which happens when the network gives it no address.
-- Cannonball announces itself, with your pairing GUID, on every Wi-Fi or
-  Ethernet network the computer joins, including shared ones such as a hotel's.
-  Any device on such a network can see the GUID and pose as the camera.
-  Cannonball writes only plain files inside the download folder, and on macOS
-  opens no listening sockets.
-- On Linux with avahi-daemon running, Avahi decides where Cannonball is
-  announced: by default on every interface except loopback and point-to-point
-  links, so container and VM bridges too. Limit it with `allow-interfaces` in
-  `avahi-daemon.conf`.
+- If a transfer stalls, switch the camera off and on, then wait 30 seconds.
+- The camera and the computer must be on the same network; a VPN does not work.
+- Cannonball announces your pairing GUID on every network the computer joins,
+  so any device there can pose as the camera.
 
 ## Development
 
 ```sh
 python3 -m venv env
 env/bin/pip install --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt
-env/bin/python -m cannonball -v   # run in the foreground
-env/bin/python -m pytest          # tests, against a simulated camera
-scripts/build-macos.sh            # dist/Cannonball-<version>.dmg
+env/bin/python -m pytest
 ```
 
-To publish a release, follow [RELEASING.md](RELEASING.md).
+Releases: [RELEASING.md](https://github.com/thomergil/cannonball/blob/main/RELEASING.md).
 
-## Sources
+## Credits
 
-- Protocol: Canon's auto-send session as documented from packet captures by
-  [epsimatic/canon-wifi-downloader](https://github.com/epsimatic/canon-wifi-downloader/blob/85b60cd468af20db3940dec9d1ba7d2a7a229afe/PROTOCOL.md).
-  The tests check that Cannonball's own client sends exactly the same bytes as
-  that project's, which they download at a pinned commit and verify by SHA-256.
-- PTP/IP: CIPA DC-X005; Canon opcodes and session ID from
-  [libgphoto2](https://github.com/gphoto/libgphoto2) and its
-  [issue #333](https://github.com/gphoto/libgphoto2/issues/333).
-- Libraries: [python-zeroconf](https://github.com/python-zeroconf/python-zeroconf) (LGPL-2.1),
-  [ifaddr](https://github.com/ifaddr/ifaddr) (MIT), [PyObjC](https://github.com/ronaldoussoren/pyobjc) (MIT).
-  The app is built with [PyInstaller](https://github.com/pyinstaller/pyinstaller) on
-  [python-build-standalone](https://github.com/astral-sh/python-build-standalone).
-- Supply chain: the Mac app and the tests use dependency wheels pinned by
-  SHA-256 (matching PyPI), and the PyPI package pins the same versions. The
-  bundled Python is checksum-verified by [uv](https://github.com/astral-sh/uv),
-  and CI actions are pinned by commit.
-
-## License
+Protocol from [epsimatic/canon-wifi-downloader](https://github.com/epsimatic/canon-wifi-downloader/blob/85b60cd468af20db3940dec9d1ba7d2a7a229afe/PROTOCOL.md)
+and [libgphoto2](https://github.com/gphoto/libgphoto2). Uses
+[python-zeroconf](https://github.com/python-zeroconf/python-zeroconf) (LGPL-2.1),
+[ifaddr](https://github.com/ifaddr/ifaddr) and [PyObjC](https://github.com/ronaldoussoren/pyobjc).
 
 MIT. Not affiliated with Canon. Canon and EOS are trademarks of Canon Inc.
-
-<a href="https://www.buymeacoffee.com/thomer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" width="170"></a>
