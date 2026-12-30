@@ -134,6 +134,28 @@ def test_one_network_snapshot_per_tick(cfg_for, monkeypatch):
     assert len(snapshots) == 1 and len(seen) == 3 and all(local is snapshots[0] for local in seen)
 
 
+def test_a_failed_announce_does_not_stop_sessions(cfg_for, monkeypatch, caplog):
+    started = []
+    monkeypatch.setattr(main_module, "ping", lambda host, timeout: True)
+
+    class Failing:
+        def alive(self, local):
+            return True
+
+        def announce(self):
+            time.sleep(0.05)  # announcing takes time; the next restart counts from its end
+            raise RuntimeError("event loop blocked")
+
+    sup = Supervisor(cfg_for(hosts=["127.0.0.1"], advertise=True), None, once=False)
+    monkeypatch.setattr(sup, "start_worker", started.append)
+    sup.discovery = Failing()
+    before = time.monotonic()
+    sup.tick()
+    assert started == ["127.0.0.1"]
+    assert "could not announce this computer: RuntimeError('event loop blocked')" in caplog.text
+    assert sup.next_restart >= before + 0.05 + consts.DISCOVERY_RETRY
+
+
 def test_addresses_off_the_local_network_are_not_contacted(cfg_for, monkeypatch, loopback_lan):
     pinged = []
     monkeypatch.setattr(main_module, "ping", lambda host, timeout: pinged.append(host) or True)
