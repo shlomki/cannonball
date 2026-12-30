@@ -67,6 +67,7 @@ class Discovery(ABC):
     def start(self, local: lan.Lan) -> None:
         """Start looking for cameras on *local*, the local network now."""
         self.lan = local
+        # .github/workflows/docker.yml matches "mDNS through python-zeroconf" and "local network: ".
         log.info("mDNS through %s", self.RESPONDER)
         if self.lan.networks:
             log.info("local network: %s, on %s", self.lan.describe(),

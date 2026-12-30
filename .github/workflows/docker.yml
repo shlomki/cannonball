@@ -1,0 +1,56 @@
+name: docker
+# Builds the image in packaging/docker and runs it through compose.yaml as a user other
+# than the image's own. This is a separate workflow so that a Docker or Debian outage
+# never holds up a release (scripts/release.sh waits for test.yml only).
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: packaging/docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the container as compose.yaml and packaging/docker/README.md say, and wait until Cannonball logs its local network
+        run: |
+          data=$RUNNER_TEMP/data photos=$RUNNER_TEMP/photos
+          mkdir "$data" "$photos"
+          sudo chown 4321:4321 "$data" "$photos"
+          printf '%s\n' "CANNONBALL_DATA=$data" "CANNONBALL_PHOTOS=$photos" CANNONBALL_UID=4321 CANNONBALL_GID=4321 > .env
+          docker compose up -d --build
+          ./ci-wait.sh "local network: "
+      - name: It is on the host network, still running, announcing through python-zeroconf, with the photos folder
+        run: |
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}} {{.State.Running}} {{.RestartCount}}' cannonball-cannonball-1)" = "host true 0"
+          docker compose logs | grep -q "mDNS through python-zeroconf"
+          docker compose exec cannonball touch /data/Pictures/ci
+          test -e "$RUNNER_TEMP/photos/ci"
+      - name: It pings as its user where the host allows no unprivileged ping
+        run: |
+          sysctl net.ipv4.ping_group_range
+          sudo sysctl -w net.ipv4.ping_group_range="1 0"
+          test "$(docker compose exec cannonball cat /proc/sys/net/ipv4/ping_group_range | tr -s ' \t' ' ')" = "1 0"
+          docker compose exec cannonball ping -c 1 -W 1 127.0.0.1
+      - name: The pairing GUID outlives the container
+        run: |
+          guid=$(cat "$RUNNER_TEMP/data/.local/state/cannonball/guid")
+          docker compose up -d --force-recreate
+          ./ci-wait.sh "GUID $guid,"  # the comma: "pairing GUID changed from <old>" must not match
+      - name: It refuses root's user and root's group
+        run: |
+          for user in 0:4321 4321:0; do
+            if timeout -k 10 60 docker run --rm --user "$user" cannonball 2>err; then exit 1; fi
+            grep "does not run as root" err
+          done
+          if timeout -k 10 60 docker run --rm --user 4321:4321 --group-add 0 cannonball 2>err; then exit 1; fi
+          grep "does not run as root" err
+      - name: It exits with status 0 when stopped
+        run: |
+          docker compose stop
+          test "$(docker compose ps -a --format '{{.ExitCode}}')" = 0

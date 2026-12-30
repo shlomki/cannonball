@@ -237,7 +237,7 @@ class Supervisor:
         if not shutil.which(PING):
             log.error("no ping command: cannot see the camera come online (on Linux, install iputils-ping)")
         self.discovery = discovery.create(self.cfg, self.on_camera)  # the first tick starts it
-        log.info(
+        log.info(  # .github/workflows/docker.yml matches "GUID <guid>,"
             "%s running: GUID %s, saving to %s, known cameras: %s",
             consts.PACKAGE,
             self.cfg.guid,

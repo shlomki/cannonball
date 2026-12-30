@@ -1,0 +1,30 @@
+# Cannonball on a Linux host; packaging/docker/README.md explains the settings.
+# Set the variables below in a .env file next to this one, then: docker compose up -d --build
+name: cannonball
+services:
+  cannonball:
+    build:
+      context: ../..
+      dockerfile: packaging/docker/Dockerfile
+    image: cannonball
+    network_mode: host  # the camera finds Cannonball through multicast on the local network
+    init: true
+    restart: unless-stopped
+    user: "${CANNONBALL_UID:?set CANNONBALL_UID in .env to the uid of the user that owns CANNONBALL_DATA and CANNONBALL_PHOTOS}:${CANNONBALL_GID:?set CANNONBALL_GID in .env to the gid of the user that owns CANNONBALL_DATA and CANNONBALL_PHOTOS}"
+    # ping needs NET_RAW. Do not add no-new-privileges: it keeps ping from using its capability.
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    logging:
+      options: {max-size: 10m, max-file: "3"}
+    # create_host_path: false, so a missing or unmounted folder stops the start instead of
+    # Docker creating an empty one owned by root.
+    volumes:
+      - type: bind
+        source: ${CANNONBALL_DATA:?set CANNONBALL_DATA in .env to a folder for Cannonball's settings, pairing and log}
+        target: /data
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CANNONBALL_PHOTOS:?set CANNONBALL_PHOTOS in .env to the folder the photos go to}
+        target: /data/Pictures
+        bind: {create_host_path: false}
+      - /etc/localtime:/etc/localtime:ro  # the camera's capture times are local time

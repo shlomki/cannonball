@@ -1,0 +1,6 @@
+# The image needs only these; everything else (env/, build/, dist/, .git) stays out.
+*
+!requirements.txt
+!cannonball/
+!packaging/docker/entrypoint.sh
+cannonball/**/__pycache__
