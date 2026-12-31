@@ -32,7 +32,7 @@ On the camera: **Wireless settings > Wi-Fi function > Auto send images to
 computer > Auto send: Enable**, then pick your network and this computer.
 Switch the camera off and on. A pairing made with Canon's utility keeps working.
 
-## Configure
+## Configure (optional)
 
 Optional, in `~/.config/cannonball/config.toml`; every setting is in
 [defaults.toml](https://github.com/thomergil/cannonball/blob/main/cannonball/defaults.toml):

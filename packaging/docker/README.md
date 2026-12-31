@@ -82,7 +82,7 @@ The first folder in `compose.yaml` holds Cannonball's settings, its pairing
 with the camera and its log:
 
 - `.config/cannonball/config.toml`: optional settings, as in the
-  [README](https://github.com/thomergil/cannonball#configure), except
+  [README](https://github.com/thomergil/cannonball#configure-optional), except
   `destination`: leave it out, since `compose.yaml` sets where the photos go.
   After a change, run `docker compose restart` in the folder with
   `compose.yaml` (on a Synology, over SSH with `sudo`).
