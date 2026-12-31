@@ -3,7 +3,7 @@
 # Cannonball
 
 Saves the photos a Canon EOS camera sends with **Auto send images to computer**.
-Replaces Canon Image Transfer Utility 2 on macOS and Linux.
+Replaces Canon [Image Transfer Utility 2](https://asia.canon/en/support/0200726802) on macOS and Linux.
 
 <a href="https://www.buymeacoffee.com/thomer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" width="170"></a>
 
