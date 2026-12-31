@@ -1,7 +1,7 @@
 # Cannonball in Docker
 
 For a Linux server or NAS, such as a Synology, on the same network as the
-camera. Docker Desktop does not work on any computer. On a Mac, install the
+camera. Docker on a Mac does not work; install the
 [app](https://github.com/thomergil/cannonball#install) instead.
 
 ## Set up on Linux
