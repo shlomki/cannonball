@@ -1,8 +1,9 @@
 """A camera session end to end against the fake camera, including failures.
 
 The rule under test throughout: an image is acknowledged to the camera only
-after it is completely on disk, and anything that goes wrong before that
-leaves it on the camera's list and no partial file under its name.
+after it is completely on disk (or, unread, when download.include_extensions
+leaves it out), and anything that goes wrong before that leaves it on the
+camera's list and no partial file under its name.
 """
 
 import dataclasses
@@ -98,23 +99,87 @@ def test_no_images(cfg_for):
     assert not any(code == canon.READ for code, _ in cam.ops)
 
 
-def test_extension_filter_downloads_raw_only_and_acknowledges_jpeg(cfg_for, caplog):
-    caplog.set_level(20, logger="cannonball.worker")
+def test_extension_filter_downloads_raw_only_and_acknowledges_jpeg(cfg_for):
     jpeg = Image("B:/DCIM/100CANON/IMG_0001.JPG", b"jpeg")
     raw = Image("B:/DCIM/100CANON/IMG_0001.CR3", b"raw")
     with FakeCamera(GUID, [jpeg, raw]) as cam:
-        cfg = cfg_for(cam.port, **{
-            "download.include_extensions": [".CR3"],
-            "timing.idle_timeout": 0.2,
-        })
+        cfg = cfg_for(cam.port, **{"download.include_extensions": [".CR3"]})
         code, events = run(cfg)
     assert code == worker.OK
     assert cam.acked == [jpeg.handle, raw.handle]
     assert [path.name for path in saved(cfg)] == [raw.name]
     reads = [params[0] for op, params in cam.ops if op == canon.READ]
     assert reads == [raw.handle]
+    # BEFORE_FIRST_READ is sent right before the first READ; the skipped first image does not trigger it.
+    first_read = next(i for i, (op, _) in enumerate(cam.ops) if op == canon.READ)
+    assert cam.ops[first_read - len(canon.BEFORE_FIRST_READ) : first_read] == canon.BEFORE_FIRST_READ
+    assert [p for p in events if p.event in (Event.RECEIVING, Event.SAVED)] == [Progress(Event.RECEIVING, file=raw.name), Progress(Event.SAVED)]
     assert events[-1] == Progress(Event.FINISHED, count=1)
-    assert "skipping IMG_0001.JPG" in caplog.text
+
+
+def test_a_skip_between_downloads_keeps_the_session_going(cfg_for):
+    first, jpeg, last = (Image(f"B:/DCIM/100CANON/IMG_000{i}.{ext}", bytes([i]) * 100) for i, ext in ((1, "CR3"), (2, "JPG"), (3, "CR3")))
+    with FakeCamera(GUID, [first, jpeg, last]) as cam:
+        code, events = run(cfg_for(cam.port, **{"download.include_extensions": [".cr3"]}))
+    assert code == worker.OK
+    assert cam.acked == [first.handle, jpeg.handle, last.handle]
+    assert [params[0] for op, params in cam.ops if op == canon.READ] == [first.handle, last.handle]
+    assert cam.ops.count(canon.BEFORE_FIRST_READ[0]) == 1  # the first-read setup, once
+    assert events[-1] == Progress(Event.FINISHED, count=2)
+
+
+def test_a_session_that_skips_every_image_reports_none(cfg_for):
+    with FakeCamera(GUID, images(100, 200)) as cam:
+        code, events = run(cfg_for(cam.port, **{"download.include_extensions": [".cr3"]}))
+    assert code == worker.OK
+    assert events == [Progress(Event.CONNECTED), Progress(Event.FINISHED, count=0)]
+
+
+def test_a_skipped_image_of_size_zero_is_still_never_acknowledged(cfg_for):
+    img = Image("B:/DCIM/100CANON/IMG_0001.CR3", b"", size=0)
+    with FakeCamera(GUID, [img]) as cam:
+        with pytest.raises(worker.SessionError, match="size 0"):
+            run(cfg_for(cam.port, **{"download.include_extensions": [".jpg"]}))
+    assert cam.acked == []
+
+
+def test_a_skipped_image_needs_no_disk_space_or_folder(cfg_for, monkeypatch):
+    img = images(5000)[0]
+    monkeypatch.setattr(worker.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
+    with FakeCamera(GUID, [img]) as cam:
+        cfg = cfg_for(cam.port, **{"download.include_extensions": [".cr3"]})
+        assert run(cfg)[0] == worker.OK
+    assert cam.acked == [img.handle]
+    assert not cfg.download.destination.exists()
+
+
+def test_a_skipped_image_gets_exactly_what_an_already_saved_one_gets(cfg_for):
+    img = images(5000)[0]
+    with FakeCamera(GUID, [img]) as cam:
+        cfg = cfg_for(cam.port, **{"download.include_extensions": [".cr3"]})
+        assert run(cfg)[0] == worker.OK
+    skipped = cam.ops
+    assert saved(cfg) == []
+    h = img.handle
+    assert skipped == [(canon.OPEN_SESSION, (canon.SESSION_ID,)), *canon.SETUP, (canon.OBJECT_INFO, (h,)),
+                       (canon.TRANSFER_COMPLETE, (h,)), (canon.SAVE_COMPLETE, (h, 0)), (canon.GET_EVENT, ()), *canon.FINISH]
+
+    path = expected_path(cfg, img)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(img.data)
+    with FakeCamera(GUID, [img]) as cam:
+        assert run(cfg_for(cam.port))[0] == worker.OK
+    assert skipped == cam.ops
+    assert not any(op == canon.READ for op, _ in skipped)
+
+
+def test_an_image_without_a_known_type_is_downloaded_despite_the_filter(cfg_for):
+    img = Image("B:/DCIM/100CANON/IMG_0001.XYZ", b"unknown")
+    with FakeCamera(GUID, [img]) as cam:
+        cfg = cfg_for(cam.port, **{"download.include_extensions": [".jpg"]})
+        assert run(cfg)[0] == worker.OK
+    assert [path.read_bytes() for path in saved(cfg)] == [img.data]
+    assert [path.name for path in saved(cfg)] == [canon.FALLBACK_NAME.format(handle=img.handle)]
 
 
 def test_pairing_request_is_finished_at_once(cfg_for):

@@ -45,11 +45,7 @@ Optional, in `~/.config/cannonball/config.toml`; every setting is in
 ```toml
 [download]
 destination = "~/Pictures"
-# Optional: transfer only Canon RAW files (case-insensitive).
-include_extensions = [".CR3"]
 ```
-
-Leave `include_extensions` empty (the default) to transfer every file the camera offers. Files excluded by this filter are marked sent in Auto Send so they do not block later transfers; they remain on the camera card.
 
 Logs: `~/Library/Logs/cannonball.log` (macOS), `~/.local/state/cannonball/cannonball.log` (Linux).
 

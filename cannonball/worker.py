@@ -9,8 +9,9 @@ Follows Canon Image Transfer Utility 2's auto-send flow (see canon.py):
   CompleteAutoSendImages (0x916D), mode resets, CloseSession
 
 An image is acknowledged only after its file and folder are flushed to disk,
-so any failure before that makes the camera offer it again next time. The
-camera is untrusted: its file names never choose where a file is written.
+so any failure before that makes the camera offer it again next time. An image
+download.include_extensions leaves out is acknowledged unread and stays on the
+card. The camera is untrusted: its file names never choose where a file is written.
 """
 
 import errno
@@ -130,12 +131,14 @@ class Session:
         return dest, False
 
     def acknowledge(self, handle: int) -> None:
-        """Tell the camera an image is either safely saved or deliberately filtered out."""
+        """Tell the camera it may take the image off its send list."""
         self.op(canon.TRANSFER_COMPLETE, handle)
         self.op(canon.SAVE_COMPLETE, handle, 0)
 
     def transfer(self, handle: int, size: int, path: str) -> bool:
-        """Save a selected image and acknowledge it; return False when the configured filter skips it."""
+        """Save the image, then acknowledge it; return True if it is on disk. A skipped
+        image (Download.wants is False) is acknowledged unread: the camera then offers
+        the next image and keeps the skipped one on its card."""
         _, raw = self.op(canon.OBJECT_INFO, handle)
         info = canon.object_info(raw)
         name = canon.file_name(handle, info.filename if info else None, path)
@@ -145,9 +148,8 @@ class Session:
             # Never save (and acknowledge) an empty file; leave the image on the
             # camera's send list and fail the session so it is retried.
             raise SessionError(f"{name}: camera reported size {size}")
-        extensions = self.cfg.download.include_extensions
-        if extensions and Path(name).suffix.lower() not in extensions:
-            log.info("%s: skipping %s (not selected by download.include_extensions)", self.host, name)
+        if not self.cfg.download.wants(name):
+            log.info("not downloading %s: its extension is not in download.include_extensions", name)
             self.acknowledge(handle)
             return False
         when = (info and canon.capture_time(info.time1)) or datetime.now()

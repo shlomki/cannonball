@@ -10,7 +10,7 @@ import uuid
 import pytest
 import tomli_w
 
-from cannonball import config, disk
+from cannonball import canon, config, disk
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +41,7 @@ def defaults():
 def test_defaults(tmp_path):
     cfg = load(tmp_path, {})
     assert cfg.download.chunk_size == defaults()["download"]["chunk_size_mb"] * 1024 * 1024
-    assert cfg.download.include_extensions == ()
+    assert cfg.download.include_extensions == frozenset()
     assert cfg.port == defaults()["port"]
     assert cfg.timing.op_timeout == defaults()["timing"]["op_timeout"]
 
@@ -59,9 +59,34 @@ def test_override_keeps_other_keys(tmp_path):
     assert cfg.download.subfolder == defaults()["download"]["subfolder"]
 
 
-def test_download_extensions_are_case_insensitive_and_deduplicated(tmp_path):
-    cfg = load(tmp_path, {"download": {"include_extensions": [".CR3", ".JPG", ".cr3"]}})
-    assert cfg.download.include_extensions == (".cr3", ".jpg")
+def test_include_extensions_ignore_case_and_the_leading_dot(tmp_path):
+    cfg = load(tmp_path, {"download": {"include_extensions": [".CR3", "CRM", ".cr3"]}})
+    assert cfg.download.include_extensions == {".cr3", ".crm"}
+
+
+@pytest.mark.parametrize("spelling, written", [(".jpeg", "IMG_0001.JPG"), (".jpg", "IMG_0001.JPEG"), ("heic", "IMG_0001.HIF"), (".heif", "IMG_0001.HIF"),
+                                              (".hif", "IMG_0001.HEIF"), (".TIFF", "IMG_0001.TIF"), (".tif", "IMG_0001.TIFF")])
+def test_any_spelling_of_a_type_selects_it(tmp_path, spelling, written):
+    download = load(tmp_path, {"download": {"include_extensions": [spelling]}}).download
+    assert download.wants(written) and not download.wants("IMG_0001.CR3")
+
+
+def test_an_extension_cannonball_never_saves_is_an_error_naming_the_ones_it_does(tmp_path):
+    with pytest.raises(config.ConfigError, match=r"\.cr3.*\.jpg.*, not '\.JGP'"):
+        load(tmp_path, {"download": {"include_extensions": [".JGP"]}})
+
+
+@pytest.mark.parametrize(
+    "extensions, name, wanted",
+    [
+        ([], "IMG_0001.CR3", True),
+        ([".jpg"], "IMG_0001.JPG", True),
+        ([".jpg"], "IMG_0001.CR3", False),
+        ([".jpg"], canon.FALLBACK_NAME.format(handle=1), True),  # no MEDIA_EXTENSIONS suffix: always downloaded
+    ],
+)
+def test_wants(tmp_path, extensions, name, wanted):
+    assert load(tmp_path, {"download": {"include_extensions": extensions}}).download.wants(name) is wanted
 
 
 @pytest.mark.parametrize("raw", [{"hots": []}, {"timing": {"op_timeot": 3}}])
@@ -118,9 +143,12 @@ def test_unknown_setting_is_an_error(tmp_path, raw):
         {"download": {"subfolder": "{date:%Y}\0"}},
         {"download": {"subfolder": "{date:%Y}/../.."}},
         {"download": {"destination": "Pictures"}},
-        {"download": {"include_extensions": ["CR3"]}},
+        {"download": {"include_extensions": [""]}},
         {"download": {"include_extensions": ["."]}},
         {"download": {"include_extensions": [".CR3/"]}},
+        {"download": {"include_extensions": ["*.jpg"]}},
+        {"download": {"include_extensions": ".jpg"}},
+        {"download": {"include_extensions": [1]}},
         {"name": "x" * 64},
         {"timing": {"connect_timeout": 180.0}},  # not less than stall_timeout
         {"timing": {"read_timeout": 180.0}},  # a read reports progress only when it ends
