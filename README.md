@@ -58,7 +58,7 @@ Logs: `~/Library/Logs/cannonball.log` (macOS), `~/.local/state/cannonball/cannon
   post it publicly, replace your pairing ID with `<GUID>` everywhere in the log;
   it is the value after `GUID` in the line with `cannonball running:`.
 
-## Advanced use: Docker
+## Advanced use: Docker on NAS
 
 On a Linux server or NAS, such as a Synology, Cannonball can run in Docker:
 see [packaging/docker](https://github.com/thomergil/cannonball/blob/main/packaging/docker/README.md).

@@ -8,7 +8,7 @@
 - `network_mode: host` required: camera finds Cannonball through multicast on the LAN. Not expected to work: bridge networking; Docker Desktop on macOS/Windows (containers on the VM's 192.168.65.0/24, not the LAN; test discovery on a Linux host, NAS or bridged VM); rootless Docker.
 - `lan` under host networking: sysfs shows the host's devices → normal hardware test. In its own container netns (no device-backed sysfs entry) → every interface counts as LAN (2026-12-29-local-network-scope).
 - Users never clone the repo: they `curl` compose.yaml from main (Linux) or paste it into Container Manager's Project editor (Synology). → main's compose.yaml must work with the published `:latest` image (the last release's).
-- Docs (owner 2026-12-30): `packaging/docker/README.md` and the main README's "Advanced use: Docker" say only what a user needs to get it working, zero internals (rule user-docs-no-internals). Reasons stay here.
+- Docs (owner 2026-12-30): `packaging/docker/README.md` and the main README's "Advanced use: Docker on NAS" say only what a user needs to get it working, zero internals (rule user-docs-no-internals). Reasons stay here.
 
 ## Image and compose decisions
 - Base `python:<ver>-slim-trixie` pinned by digest. Debian packages `iputils-ping`, `libcap2-bin` (purged after `setcap`) unpinned (exception to rule pinned-wheels-only; see ARCHITECTURE.md and 2026-11-20-dependencies-supply-chain); no avahi tools.
