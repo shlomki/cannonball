@@ -14,7 +14,7 @@ Replaces Canon [Image Transfer Utility 2](https://asia.canon/en/support/02007268
 **macOS 13+, Apple Silicon:** open the downloaded Cannonball.dmg, drag the app
 to Applications, open it and allow local network access.
 
-## Command-line install
+## Other ways to install
 
 **macOS**, with Homebrew:
 
