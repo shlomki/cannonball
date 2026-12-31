@@ -1,4 +1,5 @@
 import errno
+import ipaddress
 import logging
 import os
 import plistlib
@@ -45,6 +46,11 @@ def test_defaults(tmp_path):
     assert cfg.timing.op_timeout == defaults()["timing"]["op_timeout"]
 
 
+def test_camera_networks_are_parsed_and_deduplicated(tmp_path):
+    cfg = load(tmp_path, {"camera_networks": ["192.0.2.0/24", "198.51.100.17/32", "192.0.2.0/24"]})
+    assert cfg.camera_networks == (ipaddress.IPv4Network("192.0.2.0/24"), ipaddress.IPv4Network("198.51.100.17/32"))
+
+
 def test_without_a_file(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DEFAULT_PATH", tmp_path / "missing.toml")
     assert config.load().path is None
@@ -69,6 +75,12 @@ def test_unknown_setting_is_an_error(tmp_path, raw):
     [
         {"hosts": "192.168.1.50"},
         {"hosts": [5]},
+        {"camera_networks": "192.168.1.0/24"},
+        {"camera_networks": [5]},
+        {"camera_networks": ["not-a-subnet"]},
+        {"camera_networks": ["192.168.1.50/24"]},  # host bits set
+        {"camera_networks": ["2001:db8::/64"]},  # Canon cameras use IPv4
+
         {"timing": {"op_timeout": "soon"}},
         {"timing": {"op_timeout": True}},
         {"timing": 3},
