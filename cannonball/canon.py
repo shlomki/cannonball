@@ -1,7 +1,8 @@
 """Canon EOS auto-send: the operation sequence and records ITU2 uses.
 
-The sequence was documented by epsimatic/canon-wifi-downloader (PROTOCOL.md),
-from captures of Canon Image Transfer Utility 2 talking to an EOS 250D.
+The sequence was documented by epsimatic/canon-wifi-downloader, from captures
+of Canon Image Transfer Utility 2 talking to an EOS 250D:
+https://github.com/epsimatic/canon-wifi-downloader/blob/85b60cd468af20db3940dec9d1ba7d2a7a229afe/PROTOCOL.md
 """
 
 import re

@@ -1,7 +1,7 @@
 <!-- AI-only. Terse facts. -->
 # Canon auto-send session protocol — 2026-11-19..12-29
 
-Facts verified on a real EOS 90D (firmware 1.1.1). Protocol source: epsimatic/canon-wifi-downloader PROTOCOL.md @85b60cd (https://github.com/epsimatic/canon-wifi-downloader/blob/85b60cd/PROTOCOL.md; clean-room, from captures of ITU2 with an EOS 250D, not Canon documentation; §3.5 pairing, §6.1/6.2 sessions, §7.1 Wi-Fi lifecycle, §7.4 timeouts; silent on 0xC1A7, 0xC1B1 states, session length, ITU2 idle behavior); op and event names from libgphoto2 `ptp.h`; session ID 0x41 from libgphoto2 issue #333.
+Facts verified on a real EOS 90D (firmware 1.1.1). Protocol source: epsimatic PROTOCOL.md, linked from `cannonball/canon.py`; op and event names from libgphoto2 `ptp.h`; session ID 0x41 from libgphoto2 issue #333.
 
 ## Decisions
 - Follow ITU2's flow exactly: OpenSession 0x1002[0x41] + ITU2 setup ops (`canon.SETUP`); images come as 0xC1AB records in 0x9116 GetEvent data; read with 0x9174 chunks (1 MiB default `download.chunk_size_mb`); ack 0x91F0 + 0x9177; end with `canon.FINISH`. Reason: only flow that transferred on the 90D.
@@ -30,8 +30,8 @@ Facts verified on a real EOS 90D (firmware 1.1.1). Protocol source: epsimatic/ca
 - Accepted risk (deliberate): a camera whose first table has no image, a state ∉ {2, 3}, and images only from a later GetEvent ends its session early.
 
 ## Camera Wi-Fi lifecycle — 2026-12-31
-- Session end turns camera Wi-Fi off until power cycle (PROTOCOL.md §7.1; owner's 90D log 2026-12-29: 0xC1B1 `03000000` → `idle_timeout` 10 s → FINISH → left network ~6 s later). Same after pairing (EOS R, issue #4, closed as Canon behavior). Consequence: a shot taken after a session ends arrives only after off/on. Not fixable by reconnecting: camera is off the network.
-- Auto-send offers only never-sent images: Canon design, not a bug.
+- PROTOCOL.md §7.1 holds on the 90D after transfers too (owner's log 2026-12-29: 0xC1B1 `03000000` → `idle_timeout` 10 s → FINISH → left network ~6 s later, back only after off/on) and on the EOS R after pairing (issue #4, closed). So a shot taken after a session ends arrives only after off/on.
+- Auto-send offers only never-sent images (owner and shlomki observed; not in PROTOCOL.md).
 - 0xC1A7 = ObjectAddedEx64. EOS R announces shots taken mid-session as 0xC1A7 only; PR #6 (shlomki, open) parses it as an offer and sets `idle_timeout` 300 s. 90D (2026-11-20): mid-session table carried 0xC1A7 for queued images; the same handles later came as 0xC1AB records, and the worker downloaded them from those records. So on the 90D 0xC1A7 is a notice; treating it as an offer reads and acks an image before the camera offers it (camera's reaction unknown), and the later 0xC1AB offer takes the already-saved path (ack without download).
 - Open: does a longer `idle_timeout` let the 90D send shots taken mid-session? Owner test pending: `[timing] idle_timeout = 300`, off/on, shoot after queue empties. Decides `idle_timeout` default and whether 0xC1A7 parsing is needed.
 
