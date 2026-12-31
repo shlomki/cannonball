@@ -65,8 +65,11 @@ RECORD_LOG_BYTES = 64
 # with an extension of a file type Canon cameras make: never one a double-click runs.
 MAX_FILE_NAME = 128
 FILE_NAME = re.compile(rf"[A-Za-z0-9_][A-Za-z0-9._-]{{0,{MAX_FILE_NAME - 1}}}")
-MEDIA_EXTENSIONS = {".jpg", ".jpeg", ".cr2", ".cr3", ".crw", ".hif", ".heif", ".heic", ".tif", ".tiff",
-                    ".mp4", ".mov", ".avi", ".crm", ".wav", ".thm"}
+# The file types Canon cameras make, each as the extensions it is spelled with.
+MEDIA_TYPES = tuple(map(frozenset, [{".jpg", ".jpeg"}, {".tif", ".tiff"}, {".hif", ".heif", ".heic"}, {".cr2"}, {".cr3"},
+                                     {".crw"}, {".mp4"}, {".mov"}, {".avi"}, {".crm"}, {".wav"}, {".thm"}]))
+SAME_TYPE = {extension: spellings for spellings in MEDIA_TYPES for extension in spellings}
+MEDIA_EXTENSIONS = frozenset(SAME_TYPE)
 FALLBACK_NAME = "IMG_{handle:08X}"  # when the camera offers no usable name
 
 TIMESTAMP_FORMAT = "%Y%m%dT%H%M%S"  # object info timestamps, e.g. 20260708T091035.0

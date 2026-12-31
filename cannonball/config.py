@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePath
 
-from . import consts, disk, ptpip
+from . import canon, consts, disk, ptpip
 
 DEFAULTS = Path(__file__).with_name("defaults.toml")
 DEFAULT_PATH = Path(consts.CONFIG_PATH).expanduser()
@@ -28,7 +28,7 @@ class Download:
     subfolder: str
     chunk_size_mb: float
     reserve_mb: float
-    include_extensions: tuple[str, ...]
+    include_extensions: frozenset[str]  # lower case, with the dot; empty: every file
 
     @property
     def chunk_size(self) -> int:
@@ -50,6 +50,14 @@ class Download:
         if sub.is_absolute() or ".." in sub.parts or "\0" in str(sub):
             raise ValueError(f"download.subfolder {self.subfolder!r} must name a folder inside {self.destination}")
         return self.destination / sub
+
+    def wants(self, name: str) -> bool:
+        """Return True if Cannonball should download the file named `name` (a
+        canon.file_name). A name without a canon.MEDIA_EXTENSIONS suffix
+        (canon.FALLBACK_NAME) is always downloaded: its real type may be one
+        include_extensions lists, and a skipped file is never sent again."""
+        suffix = PurePath(name).suffix.lower()
+        return not self.include_extensions or suffix in self.include_extensions or suffix not in canon.MEDIA_EXTENSIONS
 
 
 @dataclass(frozen=True)
@@ -172,17 +180,18 @@ def _checked(default, value, name: str):
     raise ValueError(f"{name} must be {expected}, not {value!r}")
 
 
-def _include_extensions(values: list[str]) -> tuple[str, ...]:
-    """Normalize an optional case-insensitive file-extension allowlist."""
-    extensions = []
+def _include_extensions(values: list[str]) -> frozenset[str]:
+    """Return download.include_extensions in lower case with the dot, adding the other
+    spellings of each one's type (.jpeg for .jpg). Only canon.MEDIA_EXTENSIONS are
+    accepted: a misspelled extension would leave out the images it was meant to name,
+    and the camera would count them as sent without Cannonball saving them."""
+    extensions = set()
     for value in values:
-        suffix = value[1:] if value.startswith(".") else ""
-        if not suffix or not suffix.isascii() or not suffix.isalnum():
-            raise ValueError(f"download.include_extensions entries must be extensions such as '.CR3', not {value!r}")
-        normalized = "." + suffix.lower()
-        if normalized not in extensions:
-            extensions.append(normalized)
-    return tuple(extensions)
+        extension = "." + value.removeprefix(".").lower()
+        if extension not in canon.MEDIA_EXTENSIONS:
+            raise ValueError(f"download.include_extensions must list only {', '.join(sorted(canon.MEDIA_EXTENSIONS))}, not {value!r}")
+        extensions |= canon.SAME_TYPE[extension]
+    return frozenset(extensions)
 
 
 # Every timing.* value must be at least 0, and these more than 0 (at 0,
@@ -247,10 +256,11 @@ def load(path: Path | None = None) -> Config:
         retired = tuple(key for key in RETIRED if user.pop(key, None) is not None)
         raw = _merge(tomllib.loads(DEFAULTS.read_text()), user)
         _check_ranges(raw)
-        download_values = dict(raw["download"])
-        download_values["destination"] = _path(download_values["destination"])
-        download_values["include_extensions"] = _include_extensions(download_values["include_extensions"])
-        download = Download(**download_values)
+        download = Download(**{
+            **raw["download"],
+            "destination": _path(raw["download"]["destination"]),
+            "include_extensions": _include_extensions(raw["download"]["include_extensions"]),
+        })
         if not download.destination.is_absolute():
             raise ValueError(f"download.destination must be an absolute path or start with ~, not {raw['download']['destination']!r}")
         download.folder(datetime.now())

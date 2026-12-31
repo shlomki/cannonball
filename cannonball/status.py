@@ -35,7 +35,7 @@ class Progress:
 
     event: Event
     file: str | None = None  # RECEIVING
-    count: int = 0  # FINISHED: images received in the session
+    count: int = 0  # FINISHED: images saved, or found already saved, in the session; skipped ones not counted
     message: str | None = None  # ERROR
 
 
