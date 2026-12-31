@@ -1,5 +1,5 @@
 <!-- AI-only. Terse facts. -->
-# Architecture Contract — v10
+# Architecture Contract — v11
 > Binding. Enforce holds code to Parts, Interfaces, Rules; changes bump version
 > and add a History entry under .architecture/history/. Intent is nonbinding.
 
@@ -43,17 +43,17 @@ App: `ConfigError` → line in `config.macos_log()` + one alert naming the probl
 - Client override: `worker.Session.client_class` (tests set it to the reference client).
 
 ### worker → canon · v3 · function
-Op constants and sequences `SETUP`, `BEFORE_FIRST_READ`, `FINISH`; `REQUEST_AUTO_SEND` (0xC1B1), `AUTO_SENDING, AUTO_SEND_DONE = 2, 3`; `pairing_request(data) -> int | None` (last well-formed u32 0xC1B1 state when `objects(data)` is empty and that state ∉ {2, 3}; else None); `events(data) -> Iterator[(kind, body)]`; `file_name(handle, *candidates) -> str` (first candidate whose last component matches `FILE_NAME` with an extension in `MEDIA_EXTENSIONS`, else `IMG_<handle>`; never a leading dot/dash or path); `objects(data) -> [ObjectRecord(handle,size,path,format)]` (0xC1AB only); `object_info(data) -> ObjectInfo | None`; `capture_time(str) -> datetime | None`. Parsers never raise on malformed input.
+Op constants and sequences `SETUP`, `BEFORE_FIRST_READ`, `FINISH`; `REQUEST_AUTO_SEND` (0xC1B1), `AUTO_SENDING, AUTO_SEND_DONE = 2, 3`; `pairing_request(data) -> int | None` (last well-formed u32 0xC1B1 state when `objects(data)` is empty and that state ∉ {2, 3}; else None); `events(data) -> Iterator[(kind, body)]`; `file_name(handle, *candidates) -> str` (first candidate whose last component matches `FILE_NAME` with an extension in `MEDIA_EXTENSIONS`, else `IMG_<handle>`; never a leading dot/dash or path); `objects(data) -> [ObjectRecord(handle,size,path,format)]` for 0xC1AB transfer requests and Canon EOS 0xC1A7 ObjectAddedEx64 notifications; `object_info(data) -> ObjectInfo | None`; `capture_time(str) -> datetime | None`. Parsers never raise on malformed input.
 
 Camera session (wire contract, pinned by `tests/golden/` and exact-ops tests in `tests/test_worker.py`):
 ```
 connect (Init_Command GUID+name, Init_Event) within connect_window
 OpenSession 0x1002[0x41] + SETUP, all sent before checking rc; any non-OK → FAILED
 pairing_request(first GetEvent) not None → log INFO state, finish(0), OK; no polling
-loop: per 0xC1AB record: 0x9170 info → (first read only) BEFORE_FIRST_READ
+loop: per 0xC1AB or 0xC1A7 object record: 0x9170 info → (first read only) BEFORE_FIRST_READ
       → 0x9174[h, off, chunk, 0, 0] from off=0, each followed by 0x9102, 0x91E9 progress
       → flush .<name>.cannonball, rename, flush folder → 0x91F0[h] → 0x9177[h, 0]
-      no record: sleep event_poll; stop after idle_timeout; 0x9116 GetEvent
+      no record: sleep event_poll; stop after idle_timeout (300 s default); 0x9116 GetEvent
 finish(count): FINISHED{count}, then FINISH (0x916D[0], 0x9115[0], 0x9114[0], CloseSession), all sent regardless of rc
 ```
 `Session.finish` is the only code that ends a session; both paths call it.
