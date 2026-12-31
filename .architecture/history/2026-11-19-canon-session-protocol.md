@@ -1,7 +1,7 @@
 <!-- AI-only. Terse facts. -->
 # Canon auto-send session protocol — 2026-11-19..12-29
 
-Facts verified on a real EOS 90D (firmware 1.1.1). Protocol source: epsimatic/canon-wifi-downloader PROTOCOL.md @85b60cd (captures of ITU2 + EOS 250D); op names from libgphoto2 `ptp.h`; session ID 0x41 from libgphoto2 issue #333.
+Facts verified on a real EOS 90D (firmware 1.1.1). Protocol source: epsimatic/canon-wifi-downloader PROTOCOL.md @85b60cd (https://github.com/epsimatic/canon-wifi-downloader/blob/85b60cd/PROTOCOL.md; clean-room, from captures of ITU2 with an EOS 250D, not Canon documentation; §3.5 pairing, §6.1/6.2 sessions, §7.1 Wi-Fi lifecycle, §7.4 timeouts; silent on 0xC1A7, 0xC1B1 states, session length, ITU2 idle behavior); op and event names from libgphoto2 `ptp.h`; session ID 0x41 from libgphoto2 issue #333.
 
 ## Decisions
 - Follow ITU2's flow exactly: OpenSession 0x1002[0x41] + ITU2 setup ops (`canon.SETUP`); images come as 0xC1AB records in 0x9116 GetEvent data; read with 0x9174 chunks (1 MiB default `download.chunk_size_mb`); ack 0x91F0 + 0x9177; end with `canon.FINISH`. Reason: only flow that transferred on the 90D.
@@ -28,11 +28,17 @@ Facts verified on a real EOS 90D (firmware 1.1.1). Protocol source: epsimatic/ca
 - Dead end: PR #3's test (any 0xC1B1 and no image): 0xC1B1 is in every 90D session, so the state is what tells pairing from sending.
 - Pending: EOS R state value unknown; reporter (shlomki) to send a DEBUG log → restrict `pairing_request` to that state. Real-camera check: owner on 90D; EOS R not yet.
 - Accepted risk (deliberate): a camera whose first table has no image, a state ∉ {2, 3}, and images only from a later GetEvent ends its session early.
-- Dead end: PR #3's `idle_timeout` 300 s to keep EOS R sessions open: no evidence; 90D offers images at once. Kept 10 s.
 
-**Touches:** part worker, part canon, part ptpip, interface worker→ptpip, interface worker→canon, interface supervisor→worker, rule ack-after-durable-save, rule restart-image-from-zero, rule worker-isolation, rule no-camera-port-probes, rule wire-matches-golden, `cannonball/worker.py`, `cannonball/canon.py`, `tests/fakecam.py`, `tests/test_worker.py`, `canon.pairing_request`, `Session.finish`, Intent other EOS models, Intent send-queue size
+## Camera Wi-Fi lifecycle — 2026-12-31
+- Session end turns camera Wi-Fi off until power cycle (PROTOCOL.md §7.1; owner's 90D log 2026-12-29: 0xC1B1 `03000000` → `idle_timeout` 10 s → FINISH → left network ~6 s later). Same after pairing (EOS R, issue #4, closed as Canon behavior). Consequence: a shot taken after a session ends arrives only after off/on. Not fixable by reconnecting: camera is off the network.
+- Auto-send offers only never-sent images: Canon design, not a bug.
+- 0xC1A7 = ObjectAddedEx64. EOS R announces shots taken mid-session as 0xC1A7 only; PR #6 (shlomki, open) parses it as an offer and sets `idle_timeout` 300 s. 90D (2026-11-20): mid-session table carried 0xC1A7 for queued images; the same handles later came as 0xC1AB records, and the worker downloaded them from those records. So on the 90D 0xC1A7 is a notice; treating it as an offer reads and acks an image before the camera offers it (camera's reaction unknown), and the later 0xC1AB offer takes the already-saved path (ack without download).
+- Open: does a longer `idle_timeout` let the 90D send shots taken mid-session? Owner test pending: `[timing] idle_timeout = 300`, off/on, shoot after queue empties. Decides `idle_timeout` default and whether 0xC1A7 parsing is needed.
+
 
 ## First read after power-on — 2026-11-20
 - The 90D may send nothing for ~50 s (observed 0.5–49.6 s) on the first `0x9174` after it switches on; later reads, and new images in the same session, start in < 1 s. Giving up (10 s `op_timeout`, or the old 60 s supervisor stall) drops the session and the camera turns Wi-Fi off: owner saw "always fails the first time, works the second". Fix: reads use `timing.read_timeout` (120 s; epsimatic PROTOCOL.md §7.4 says ≥ 120 s); `stall_timeout` 180 s must exceed it.
 - The camera may miss pings meanwhile; the supervisor only logs "left the network" and does not stop the session.
 - Dead end: polling GetEvent until it answers fast before the first read. Slow GetEvent replies (1.7–3.4 s) did accompany some long first reads, but a fast one (43 ms) still preceded a 49.6 s read; it also breaks the golden byte match with ITU2.
+
+**Touches:** part worker, part canon, part ptpip, interface worker→ptpip, interface worker→canon, interface supervisor→worker, rule ack-after-durable-save, rule restart-image-from-zero, rule worker-isolation, rule no-camera-port-probes, rule wire-matches-golden, `cannonball/worker.py`, `cannonball/canon.py`, `tests/fakecam.py`, `tests/test_worker.py`, `canon.pairing_request`, `Session.finish`, `timing.idle_timeout`, Intent other EOS models, Intent send-queue size
