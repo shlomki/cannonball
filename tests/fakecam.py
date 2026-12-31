@@ -89,6 +89,8 @@ class FakeCamera:
         first_read_wait: float = 0.0,  # seconds before answering a session's first read, as the 90D after shooting
         request_auto_send: int | None = None,  # body of a 0xC1B1 record in each session's first GetEvent table
         first_offer: int = 1,  # offer images from a session's n-th GetEvent on
+        add_on_event: dict[int, list[Image]] | None = None,  # add newly shot images on the n-th GetEvent
+        added_object_event: int = 0xC1AB,  # event kind for images added after session start
         seed: int = 0,
     ):
         self.paired = paired
@@ -102,6 +104,9 @@ class FakeCamera:
         self.interleave_events = interleave_events
         self.request_auto_send = request_auto_send
         self.first_offer = first_offer
+        self.add_on_event = {n: list(items) for n, items in (add_on_event or {}).items()}
+        self.added_object_event = added_object_event
+        self.added_handles: set[int] = set()
         self.probe = probe
         self.drop_after = drop_after
         self.hang_on = hang_on
@@ -295,6 +300,11 @@ class FakeCamera:
         if code == 0x9116:  # GetEvent
             if session["closed"]:
                 return self._respond(conn, tid, GENERAL_ERROR)
+            for img in self.add_on_event.pop(session["events"] + 1, []):
+                img.handle = img.handle or (max(self.images, default=0x91903B7E) + 4)
+                self.images[img.handle] = img
+                self.pending.append(img)
+                self.added_handles.add(img.handle)
             records = b""
             session["events"] += 1
             if session["first_event"]:
@@ -307,9 +317,19 @@ class FakeCamera:
             if session["offered"] is None and self.pending and session["events"] >= self.first_offer:
                 img = self.pending[0]
                 session["offered"] = img.handle
-                body = struct.pack("<6I", img.handle, img.format, 0x20, img.reported_size, 0, img.handle - 2)
-                body += img.path.encode("ascii") + b"\0"
-                records += struct.pack("<II", 8 + len(body), 0xC1AB) + body
+                if img.handle in self.added_handles and self.added_object_event == 0xC1A7:
+                    # EOS ObjectAddedEx64 layout: handle, storage, format,
+                    # protection, 0x20, u64 size, parent/aux fields, name.
+                    body = struct.pack(
+                        "<5IQ2I", img.handle, STORAGE, img.format, 0, 0x20,
+                        img.reported_size, ROOT, img.handle & 0xFFFFFF00,
+                    ) + img.name.encode("ascii") + b"\0" + bytes(4)
+                    event_kind = 0xC1A7
+                else:
+                    body = struct.pack("<6I", img.handle, img.format, 0x20, img.reported_size, 0, img.handle - 2)
+                    body += img.path.encode("ascii") + b"\0"
+                    event_kind = 0xC1AB
+                records += struct.pack("<II", 8 + len(body), event_kind) + body
             records += struct.pack("<II", 8, 0)
             return self._respond(conn, tid, data=records)
 

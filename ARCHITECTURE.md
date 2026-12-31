@@ -54,7 +54,7 @@ loop: per 0xC1AB record: 0x9170 info → size ≤ 0: FAILED, no ack; already sav
       (first read only) BEFORE_FIRST_READ
       → 0x9174[h, off, chunk, 0, 0] from off=0, each followed by 0x9102, 0x91E9 progress
       → flush .<name>.cannonball, rename, flush folder → 0x91F0[h] → 0x9177[h, 0]
-      no record: sleep event_poll; stop after idle_timeout; 0x9116 GetEvent
+      no record: sleep event_poll; stop after idle_timeout (300 s default); 0x9116 GetEvent
 finish(count): FINISHED{count}, then FINISH (0x916D[0], 0x9115[0], 0x9114[0], CloseSession), all sent regardless of rc
 ```
 `Session.finish` is the only code that ends a session; both paths call it.
