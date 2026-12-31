@@ -72,8 +72,6 @@ env/bin/pip install --require-hashes --only-binary :all: -r requirements.txt -r 
 env/bin/python -m pytest
 ```
 
-Releases: [RELEASING.md](https://github.com/thomergil/cannonball/blob/main/RELEASING.md).
-
 ## Credits
 
 Protocol from [epsimatic/canon-wifi-downloader](https://github.com/epsimatic/canon-wifi-downloader/blob/85b60cd468af20db3940dec9d1ba7d2a7a229afe/PROTOCOL.md)
