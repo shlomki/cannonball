@@ -28,6 +28,7 @@ class Download:
     subfolder: str
     chunk_size_mb: float
     reserve_mb: float
+    include_extensions: tuple[str, ...]
 
     @property
     def chunk_size(self) -> int:
@@ -171,6 +172,19 @@ def _checked(default, value, name: str):
     raise ValueError(f"{name} must be {expected}, not {value!r}")
 
 
+def _include_extensions(values: list[str]) -> tuple[str, ...]:
+    """Normalize an optional case-insensitive file-extension allowlist."""
+    extensions = []
+    for value in values:
+        suffix = value[1:] if value.startswith(".") else ""
+        if not suffix or not suffix.isascii() or not suffix.isalnum():
+            raise ValueError(f"download.include_extensions entries must be extensions such as '.CR3', not {value!r}")
+        normalized = "." + suffix.lower()
+        if normalized not in extensions:
+            extensions.append(normalized)
+    return tuple(extensions)
+
+
 # Every timing.* value must be at least 0, and these more than 0 (at 0,
 # Cannonball would spin or every operation would fail at once).
 POSITIVE_TIMINGS = ("poll_interval", "event_poll", "connect_window", "connect_timeout", "connect_retry", "op_timeout", "read_timeout", "stall_timeout")
@@ -233,7 +247,10 @@ def load(path: Path | None = None) -> Config:
         retired = tuple(key for key in RETIRED if user.pop(key, None) is not None)
         raw = _merge(tomllib.loads(DEFAULTS.read_text()), user)
         _check_ranges(raw)
-        download = Download(**{**raw["download"], "destination": _path(raw["download"]["destination"])})
+        download_values = dict(raw["download"])
+        download_values["destination"] = _path(download_values["destination"])
+        download_values["include_extensions"] = _include_extensions(download_values["include_extensions"])
+        download = Download(**download_values)
         if not download.destination.is_absolute():
             raise ValueError(f"download.destination must be an absolute path or start with ~, not {raw['download']['destination']!r}")
         download.folder(datetime.now())

@@ -43,6 +43,9 @@ destination = "~/Pictures"
 # "{date:%Y}/{date:%Y-%m-%d}" gives 2026/2026-11-19; "" means none.
 subfolder = "{date:%Y_%m_%d}"
 chunk_size_mb = 1.0
+# Empty: transfer everything; otherwise only transfer these extensions (case-insensitive).
+# Excluded photos are acknowledged to the camera's Auto Send queue without being downloaded.
+include_extensions = []
 # Leave at least this much free on the disk; an image that does not fit waits on the camera.
 reserve_mb = 1024.0
 
