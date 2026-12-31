@@ -58,7 +58,7 @@ connect_retry = 0.5       # pause between connection attempts
 op_timeout = 10.0         # longest a camera operation may go without progress
 read_timeout = 120.0      # the same for an image read: the camera prepares the first one of a session for over 10 s
 event_poll = 1.0          # how often to ask the camera for new images
-idle_timeout = 10.0       # end the session once the camera has sent nothing this long
+idle_timeout = 300.0      # keep EOS R sessions alive while it queues an auto-send image
 stall_timeout = 180.0     # restart a session that makes no progress this long
 # A camera that drops off the network ends the session keepalive_idle +
 # keepalive_misses x keepalive_interval seconds after its last answer (20 s here).

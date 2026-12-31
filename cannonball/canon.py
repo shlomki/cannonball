@@ -52,7 +52,8 @@ FINISH = [
     (0x1003, ()),
 ]
 
-OBJECT_RECORD = 0xC1AB  # an image the camera wants to send
+OBJECT_ADDED_EX64 = 0xC1A7  # Canon EOS ObjectAddedEx64 (newly shot objects)
+OBJECT_RECORD = 0xC1AB  # RequestObjectTransferFTP64 (objects offered for transfer)
 # RequestAutoSendImages (libgphoto2 ptp.h). Its body is a u32 state; an EOS 90D sends
 # AUTO_SENDING with the images it offers and AUTO_SEND_DONE once it has sent its last one.
 REQUEST_AUTO_SEND = 0xC1B1
@@ -104,18 +105,26 @@ def events(data: bytes) -> Iterator[tuple[int, bytes]]:
 
 
 def objects(data: bytes) -> list[ObjectRecord]:
-    """Images offered in GetEvent data.
+    """Objects offered or added in GetEvent data.
 
-    Body: u32 handle, u32 format, u32 (0x20), u32 size, u32 (0),
-    u32 thumbnail handle, NUL-terminated path.
+    0xC1AB (RequestObjectTransferFTP64): u32 handle, u32 format, u32 (0x20),
+    u32 size, u32 (0), u32 thumbnail handle, NUL-terminated path.
+
+    0xC1A7 (ObjectAddedEx64): u32 handle, storage, format, protection, u32 (0x20),
+    u64 size, two u32 fields, NUL-terminated file name. The worker follows the
+    notification with ObjectInfo before reading the object.
     """
     out = []
     for kind, body in events(data):
-        if kind != OBJECT_RECORD or len(body) < 24:
-            continue
-        handle, fmt, _, size = struct.unpack_from("<4I", body)
-        path = body[24:].split(b"\0")[0].decode("latin-1")
-        out.append(ObjectRecord(handle, size, path, fmt))
+        if kind == OBJECT_RECORD and len(body) >= 24:
+            handle, fmt, _, size = struct.unpack_from("<4I", body)
+            path = body[24:].split(b"\0")[0].decode("latin-1")
+            out.append(ObjectRecord(handle, size, path, fmt))
+        elif kind == OBJECT_ADDED_EX64 and len(body) >= 36:
+            handle, _, fmt = struct.unpack_from("<3I", body)
+            size = struct.unpack_from("<Q", body, 20)[0]
+            path = body[36:].split(b"\0")[0].decode("latin-1")
+            out.append(ObjectRecord(handle, size, path, fmt))
     return out
 
 

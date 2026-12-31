@@ -54,7 +54,7 @@ def test_without_a_file(tmp_path, monkeypatch):
 def test_override_keeps_other_keys(tmp_path):
     cfg = load(tmp_path, {"timing": {"op_timeout": 3}, "download": {"destination": str(tmp_path)}})
     assert cfg.timing.op_timeout == 3
-    assert cfg.timing.idle_timeout == defaults()["timing"]["idle_timeout"]
+    assert cfg.timing.idle_timeout == defaults()["timing"]["idle_timeout"] == 300
     assert cfg.download.destination == tmp_path
     assert cfg.download.subfolder == defaults()["download"]["subfolder"]
 

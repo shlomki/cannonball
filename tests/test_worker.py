@@ -117,6 +117,20 @@ def test_extension_filter_downloads_raw_only_and_acknowledges_jpeg(cfg_for, capl
     assert "skipping IMG_0001.JPG" in caplog.text
 
 
+def test_new_eos_r_object_added_ex64_is_transferred(cfg_for):
+    first, later = images(100), images(200)
+    later[0].path = "B:/DCIM/100CANON/IMG_9001.JPG"
+    with FakeCamera(GUID, first, add_on_event={3: later}, added_object_event=0xC1A7) as cam:
+        cfg = cfg_for(cam.port, **{"timing.idle_timeout": 1, "timing.event_poll": 0.05})
+        code, _ = run(cfg)
+    assert code == worker.OK
+    assert cam.acked == [first[0].handle, later[0].handle]
+    assert expected_path(cfg, first[0]).read_bytes() == first[0].data
+    assert expected_path(cfg, later[0]).read_bytes() == later[0].data
+    assert (canon.OBJECT_INFO, (later[0].handle,)) in cam.ops
+    assert any(op == canon.READ and params[0] == later[0].handle for op, params in cam.ops)
+
+
 def test_pairing_request_is_finished_at_once(cfg_for):
     """A first GetEvent table with 0xC1B1 in a state a sending camera does not use and no image,
     as reported for an EOS R being paired: the setup, then the finish, as ITU2 pairs
