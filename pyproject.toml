@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-# The versions requirements.txt pins by hash, and the tests run against.
+# The versions requirements/base.txt pins by hash, and the tests run against.
 dependencies = ["ifaddr==0.2.0", "zeroconf==0.154.0"]
 classifiers = [
     "Environment :: No Input/Output (Daemon)",

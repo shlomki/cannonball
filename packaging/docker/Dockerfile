@@ -13,7 +13,7 @@ RUN apt-get update \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt /app/
+COPY requirements/base.txt /app/requirements.txt
 RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r /app/requirements.txt
 COPY cannonball /app/cannonball
 COPY packaging/docker/entrypoint.sh /app/

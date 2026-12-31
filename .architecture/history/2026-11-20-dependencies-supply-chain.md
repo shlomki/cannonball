@@ -13,4 +13,4 @@
 - PyYAML (old `config.yaml`): no Python 3.15 wheel → dropped for TOML.
 - rumps (old menu bar): sdist only, build deps unverifiable → dropped for plain PyObjC.
 
-**Touches:** part config, part menubar, part packaging, rule pinned-wheels-only, `cannonball/updates.py`, `requirements.in`, `requirements.txt`, `requirements-dev.txt`, `.github/workflows/test.yml`, `.github/workflows/docker.yml`, `packaging/docker/Dockerfile`, `scripts/build-macos.sh`
+**Touches:** part config, part menubar, part packaging, rule pinned-wheels-only, `cannonball/updates.py`, `requirements/base.in`, `requirements/base.txt`, `requirements/dev.txt`, `.github/workflows/test.yml`, `.github/workflows/docker.yml`, `packaging/docker/Dockerfile`, `scripts/build-macos.sh`

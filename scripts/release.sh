@@ -1,5 +1,5 @@
 #!/bin/sh
-# Release the version in cannonball/__init__.py. RELEASING.md has the steps around it.
+# Release the version in cannonball/__init__.py. docs/RELEASING.md has the steps around it.
 #
 #   scripts/release.sh build     check main, build the notarized image and the update
 #                                feed (RELEASE=1 scripts/build-macos.sh), add the
@@ -11,7 +11,7 @@
 #                                and latest
 #
 # build and publish refuse to run unless HEAD is a clean main, equal to origin/main,
-# whose tests passed on GitHub, and releases/<version>.md holds the release notes.
+# whose tests passed on GitHub, and docs/releases/<version>.md holds the release notes.
 # docker refuses to run unless HEAD is the release's tag.
 # build-macos.sh's NOTARY_* and SIGNING_IDENTITY settings pass through.
 set -eu
@@ -28,7 +28,7 @@ VERSION=$(read_consts __version__)
 APP_NAME=$(read_consts consts.APP_NAME)
 REPO=$(read_consts 'consts.HOMEPAGE.removeprefix("https://github.com/")')
 TAG=v$VERSION
-NOTES=releases/$VERSION.md
+NOTES=docs/releases/$VERSION.md
 DMG=dist/$APP_NAME-$VERSION.dmg
 LATEST=dist/$APP_NAME.dmg
 COMPOSE=packaging/docker/compose.yaml

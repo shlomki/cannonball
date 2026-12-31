@@ -10,9 +10,9 @@
 #                     With either, the image is notarized and stapled.
 #   RELEASE=1         refuse to finish without a Developer ID identity, notarization
 #                     and the Sparkle update key; also writes dist/appcast.xml, the
-#                     update feed, signed with that key. RELEASING.md has the steps.
+#                     update feed, signed with that key. docs/RELEASING.md has the steps.
 #   UV                uv binary (default: uv on PATH, else uv from
-#                     requirements-build.txt, installed into build/tools)
+#                     requirements/build.txt, installed into build/tools)
 #
 # Python comes from python-build-standalone via uv, which checks it against
 # its published SHA-256. Dependencies are wheels pinned by hash in
@@ -38,7 +38,7 @@ if [ -z "$UV" ]; then
   UV=build/tools/bin/uv
   if [ ! -x "$UV" ]; then
     python3 -m venv build/tools
-    build/tools/bin/pip install -q --require-hashes --only-binary :all: -r requirements-build.txt
+    build/tools/bin/pip install -q --require-hashes --only-binary :all: -r requirements/build.txt
   fi
 fi
 SPARKLE_ARCHIVE=$CACHE/Sparkle-$SPARKLE_VERSION.tar.xz
@@ -57,7 +57,7 @@ tar -xJf "$SPARKLE_ARCHIVE" -C "$SPARKLE"
 PY=$(find "$B/python" -path "*/bin/python${PYTHON_VERSION%.*}" -type f | head -1)
 "$PY" -m venv "$B/venv"
 VPY=$B/venv/bin/python
-"$VPY" -m pip install -q --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt -r requirements-dmg.txt
+"$VPY" -m pip install -q --require-hashes --only-binary :all: -r requirements/base.txt -r requirements/dev.txt -r requirements/dmg.txt
 
 APP_NAME=$("$VPY" -c 'from cannonball import consts; print(consts.APP_NAME)')
 VERSION=$("$VPY" -c 'from cannonball import __version__; print(__version__)')
@@ -84,11 +84,11 @@ else
 fi
 if [ "${RELEASE:-}" = 1 ]; then
   if [ "$SIGNING_IDENTITY" = - ]; then
-    echo "RELEASE=1 needs a Developer ID Application identity in the login Keychain (RELEASING.md)." >&2
+    echo "RELEASE=1 needs a Developer ID Application identity in the login Keychain (docs/RELEASING.md)." >&2
     exit 1
   fi
   if ! xcrun notarytool history "$@" >/dev/null 2>&1; then
-    echo "RELEASE=1 cannot use the notarization credentials ($*); see RELEASING.md." >&2
+    echo "RELEASE=1 cannot use the notarization credentials ($*); see docs/RELEASING.md." >&2
     exit 1
   fi
   # Checked before the slow steps: installed apps reject updates signed with any other key

@@ -1,7 +1,7 @@
 <!-- AI-only. Terse facts. -->
 # About panel and Sparkle updates — 2026-11-23 (contract v4, Cannonball 0.1.2)
 
-Owner asked (2026-11-23) for an in-app version display and auto-update. `updates.py` and the Sparkle build steps follow the owner's other Sparkle apps; everything a release needs is in this repo (RELEASING.md). Owner approved both menu items.
+Owner asked (2026-11-23) for an in-app version display and auto-update. `updates.py` and the Sparkle build steps follow the owner's other Sparkle apps; everything a release needs is in this repo (docs/RELEASING.md). Owner approved both menu items.
 
 ## Decisions
 - **About Cannonball** activates the app and reopens one native window that mirrors the About section of the owner's other menu bar app (owner, 2026-12-29): app icon, name (17 pt bold), version, author (`consts.AUTHOR`), a "Check for updates…" button, a "Cannonball website" link (borderless button in the link color, opening `consts.HOMEPAGE`) and the coffee button, 171 pt wide; 28 pt padding, 10 pt spacing. Cannonball 0.1.5 switched from the standard AppKit About panel to this window so it could show the official Buy me a coffee image as a button.

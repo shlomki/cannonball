@@ -36,4 +36,4 @@
 - Every per-interface instance probing for the name: instances rename each other.
 - Computer's own host name in the SRV record: contradicts avahi-daemon's records.
 
-**Touches:** part discovery, part supervisor, interface supervisor→discovery, rule linux-mdns-via-zeroconf, rule camera-answer-shape, rule discovery-failure-never-stops-sessions, rule network-scope, `cannonball/discovery.py`, `cannonball/__main__.py`, `ZeroconfDiscovery`, `_Responder`, `discovery.host_name`, `Supervisor.announce`, `tests/test_discovery.py`, `requirements.txt` zeroconf pin
+**Touches:** part discovery, part supervisor, interface supervisor→discovery, rule linux-mdns-via-zeroconf, rule camera-answer-shape, rule discovery-failure-never-stops-sessions, rule network-scope, `cannonball/discovery.py`, `cannonball/__main__.py`, `ZeroconfDiscovery`, `_Responder`, `discovery.host_name`, `Supervisor.announce`, `tests/test_discovery.py`, `requirements/base.txt` zeroconf pin

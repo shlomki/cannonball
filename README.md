@@ -73,7 +73,7 @@ Docker on a Mac does not work; install the app instead.
 
 ```sh
 python3 -m venv env
-env/bin/pip install --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt
+env/bin/pip install --require-hashes --only-binary :all: -r requirements/base.txt -r requirements/dev.txt
 env/bin/python -m pytest
 ```
 

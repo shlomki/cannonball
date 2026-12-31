@@ -40,7 +40,7 @@ Also install the Xcode Command Line Tools (`xcode-select --install`), which prov
 `gh repo view <repo> --json viewerPermission --jq .viewerPermission` must print
 `WRITE`, `MAINTAIN` or `ADMIN` for both `thomergil/cannonball` and
 `thomergil/homebrew-tap`. The build uses `uv` if it is on `PATH`; otherwise it
-installs the version pinned in `requirements-build.txt`.
+installs the version pinned in `requirements/build.txt`.
 
 For the Docker image, install Docker Desktop and log it in to Docker Hub
 (`docker login`) with an account that can push `thomergil/cannonball`.
@@ -52,7 +52,7 @@ saved under any other name is not excluded.
 ## Each release
 
 1. Raise `__version__` in `cannonball/__init__.py`. Write the release notes in
-   `releases/<version>.md`. They are for users, so say what changed for them, and end with:
+   `docs/releases/<version>.md`. They are for users, so say what changed for them, and end with:
 
    > On an existing installation, choose **Check for updates…** from the menu bar.
    > For a new installation, open **Cannonball-<version>.dmg** and drag the app to
@@ -89,7 +89,7 @@ run what is left, from the repository root:
 
 ```sh
 git push origin v<version>
-gh release create v<version> --verify-tag --title "Cannonball <version>" --notes-file releases/<version>.md \
+gh release create v<version> --verify-tag --title "Cannonball <version>" --notes-file docs/releases/<version>.md \
   dist/Cannonball-<version>.dmg dist/Cannonball-<version>.dmg.sha256 dist/Cannonball.dmg dist/Cannonball.dmg.sha256 dist/appcast.xml
 ```
 

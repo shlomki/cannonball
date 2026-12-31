@@ -29,7 +29,7 @@
 - A DSM user's gid is 100 (`users`), not a group of its own.
 - docker needs root on DSM (socket root:root 660); over a non-login SSH session `docker` is not on PATH (`/usr/local/bin/docker`). SSH users must be administrators, and `~/.ssh` needs the user home service.
 
-## Publishing (`scripts/release.sh docker`, RELEASING.md step 5)
+## Publishing (`scripts/release.sh docker`, docs/RELEASING.md step 5)
 - Runs on the release Mac after `publish` (Docker Desktop logged in to Docker Hub; no CI secret); refuses unless HEAD is the release tag and the tree is clean. Modeled on the owner's other project (buildx `--push`, committed tree only).
 - `docker buildx build --platform linux/amd64,linux/arm64 --push`, tags `<version>` and `latest`. Image name read from compose.yaml's `image: ...:latest` line (single source). Then runs each platform's pushed image (`--pull always`) and checks `cannonball.__version__` equals the release version.
 
@@ -53,4 +53,4 @@
 - Debian snapshot pinning (snapshot.debian.org): brittle, every security fix needs a manual snapshot-date bump.
 - Dependabot: not added; left for the owner to decide.
 
-**Touches:** part packaging, part discovery, part lan, interface supervisor→discovery, interface build→release, rule pinned-wheels-only, rule network-scope, rule linux-mdns-via-zeroconf, rule user-docs-no-internals, `packaging/docker/`, `.github/workflows/docker.yml`, `scripts/release.sh`, `RELEASING.md`, `README.md`, `cannonball/discovery.py`, `cannonball/__main__.py`
+**Touches:** part packaging, part discovery, part lan, interface supervisor→discovery, interface build→release, rule pinned-wheels-only, rule network-scope, rule linux-mdns-via-zeroconf, rule user-docs-no-internals, `packaging/docker/`, `.github/workflows/docker.yml`, `scripts/release.sh`, `docs/RELEASING.md`, `README.md`, `cannonball/discovery.py`, `cannonball/__main__.py`

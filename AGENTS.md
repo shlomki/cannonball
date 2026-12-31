@@ -24,9 +24,9 @@ and remove any that appear.
 
 ## Releasing
 
-Follow `RELEASING.md`. The signing and notarization credentials live in the
+Follow `docs/RELEASING.md`. The signing and notarization credentials live in the
 release Mac's login Keychain, so a release runs on that Mac. Check what it
-has with the commands in RELEASING.md, One-time setup. If a check fails,
+has with the commands in docs/RELEASING.md, One-time setup. If a check fails,
 tell the owner which item is missing and how to add it. Never
 ask for a key's contents, and never write a key, profile name or path from
 that Mac into the repository.
