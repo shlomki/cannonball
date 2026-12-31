@@ -129,7 +129,13 @@ class Session:
             n += 1
         return dest, False
 
-    def transfer(self, handle: int, size: int, path: str) -> None:
+    def acknowledge(self, handle: int) -> None:
+        """Tell the camera an image is either safely saved or deliberately filtered out."""
+        self.op(canon.TRANSFER_COMPLETE, handle)
+        self.op(canon.SAVE_COMPLETE, handle, 0)
+
+    def transfer(self, handle: int, size: int, path: str) -> bool:
+        """Save a selected image and acknowledge it; return False when the configured filter skips it."""
         _, raw = self.op(canon.OBJECT_INFO, handle)
         info = canon.object_info(raw)
         name = canon.file_name(handle, info.filename if info else None, path)
@@ -139,6 +145,11 @@ class Session:
             # Never save (and acknowledge) an empty file; leave the image on the
             # camera's send list and fail the session so it is retried.
             raise SessionError(f"{name}: camera reported size {size}")
+        extensions = self.cfg.download.include_extensions
+        if extensions and Path(name).suffix.lower() not in extensions:
+            log.info("%s: skipping %s (not selected by download.include_extensions)", self.host, name)
+            self.acknowledge(handle)
+            return False
         when = (info and canon.capture_time(info.time1)) or datetime.now()
         dest, have = self.destination(name, when, size)
 
@@ -153,8 +164,8 @@ class Session:
         else:
             log.info("%s already saved as %s", name, dest)
         # Only now tell the camera the image is done.
-        self.op(canon.TRANSFER_COMPLETE, handle)
-        self.op(canon.SAVE_COMPLETE, handle, 0)
+        self.acknowledge(handle)
+        return True
 
     def download(self, handle: int, size: int, dest: Path, when: datetime) -> None:
         if not self.read_ready:
@@ -271,8 +282,8 @@ class Session:
             while True:
                 objects = canon.objects(events)
                 for obj in objects:
-                    self.transfer(obj.handle, obj.size, obj.path)
-                    count += 1
+                    if self.transfer(obj.handle, obj.size, obj.path):
+                        count += 1
                     idle_since = time.monotonic()
                 if not objects:
                     if time.monotonic() - idle_since > self.cfg.timing.idle_timeout:

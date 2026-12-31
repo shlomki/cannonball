@@ -98,6 +98,25 @@ def test_no_images(cfg_for):
     assert not any(code == canon.READ for code, _ in cam.ops)
 
 
+def test_extension_filter_downloads_raw_only_and_acknowledges_jpeg(cfg_for, caplog):
+    caplog.set_level(20, logger="cannonball.worker")
+    jpeg = Image("B:/DCIM/100CANON/IMG_0001.JPG", b"jpeg")
+    raw = Image("B:/DCIM/100CANON/IMG_0001.CR3", b"raw")
+    with FakeCamera(GUID, [jpeg, raw]) as cam:
+        cfg = cfg_for(cam.port, **{
+            "download.include_extensions": [".CR3"],
+            "timing.idle_timeout": 0.2,
+        })
+        code, events = run(cfg)
+    assert code == worker.OK
+    assert cam.acked == [jpeg.handle, raw.handle]
+    assert [path.name for path in saved(cfg)] == [raw.name]
+    reads = [params[0] for op, params in cam.ops if op == canon.READ]
+    assert reads == [raw.handle]
+    assert events[-1] == Progress(Event.FINISHED, count=1)
+    assert "skipping IMG_0001.JPG" in caplog.text
+
+
 def test_pairing_request_is_finished_at_once(cfg_for):
     """A first GetEvent table with 0xC1B1 in a state a sending camera does not use and no image,
     as reported for an EOS R being paired: the setup, then the finish, as ITU2 pairs
