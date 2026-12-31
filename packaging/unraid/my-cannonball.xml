@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Container version="2">
+  <Name>cannonball-integration</Name>
+  <Repository>cannonball:unraid-integration</Repository>
+  <Registry/>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/shlomki/cannonball/issues</Support>
+  <Project>https://github.com/thomergil/cannonball</Project>
+  <Overview>Cannonball receives Canon camera Auto Send photos over Wi-Fi. This integration-test template uses the locally built unraid-integration image; build it first using packaging/unraid/README.md. It needs host networking for camera discovery and NET_RAW for ping.</Overview>
+  <Category>Tools: Other:</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/shlomki/cannonball/unraid-integration/packaging/unraid/my-cannonball.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/thomergil/cannonball/unraid-integration/packaging/macos/icon.png</Icon>
+  <ExtraParams>--init --restart=unless-stopped --user=99:100 --cap-add=NET_RAW</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Networking>
+    <Mode>host</Mode>
+    <Publish/>
+  </Networking>
+  <Config Name="Cannonball data, settings, pairing, and log" Target="/data" Default="/mnt/user/appdata/cannonball" Mode="rw" Description="Persistent Cannonball data directory" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/cannonball</Config>
+  <Config Name="Photo destination" Target="/data/Pictures" Default="/mnt/user/photos" Mode="rw" Description="Host directory where received photos are saved" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/photos</Config>
+</Container>
