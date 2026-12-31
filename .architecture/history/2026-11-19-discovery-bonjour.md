@@ -11,7 +11,7 @@
 - Scope: the local network found by `lan`, no setting (2026-12-29-local-network-scope; replaced the private-ranges `networks` default).
 - Logging for remote problem reports (2026-12-29): every start logs INFO the responder and the local network with its interfaces; DEBUG logs every mDNS record with full TXT before filtering. README tells reporters to set `log_level = "DEBUG"` and warns the log holds the pairing GUID.
 - python-zeroconf 0.154.0 `_handlers/query_handler.py` `_add_address_answers` answers with every ServiceInfo address on every interface → each interface gets its own instance holding only its own address (2026-12-30-linux-zeroconf-responder). VPN and Docker addresses are never included (2026-12-29-local-network-scope).
-- Linux firewall facts (verified 2026-12-29): firewalld FedoraWorkstation zone allows UDP 1025-65535 (mDNS passes); FedoraServer and stock public zones do not open that range; UFW `before.rules` accepts 224.0.0.251:5353 by default; firewalld allows outbound connections by default (Cannonball only connects out).
+- Linux firewall facts (verified 2026-12-29): firewalld FedoraWorkstation zone allows UDP 1025-65535 (mDNS passes); FedoraServer and stock public zones do not open that range; UFW `before.rules` accepts 224.0.0.251:5353 by default (re-checked 2026-12-30 in Debian's ufw 0.36.2-10: Debian/Ubuntu need no firewall step); firewalld allows outbound connections by default (Cannonball only connects out).
 
 ## Dead ends (do not retry)
 - python-zeroconf's own responder on macOS: camera ignores records answered by a second responder; must go through mDNSResponder.

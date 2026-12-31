@@ -1,7 +1,8 @@
 # Releasing Cannonball
 
 A release is a notarized macOS disk image, a signed update feed for installed apps, a
-PyPI package, and a Homebrew cask update. Run every step on a Mac, from a clean `main`.
+PyPI package, a Homebrew cask update and a Docker image. Run every step on a Mac, from a
+clean `main`.
 
 ## One-time setup on the release Mac
 
@@ -41,6 +42,9 @@ Also install the Xcode Command Line Tools (`xcode-select --install`), which prov
 `thomergil/homebrew-tap`. The build uses `uv` if it is on `PATH`; otherwise it
 installs the version pinned in `requirements-build.txt`.
 
+For the Docker image, install Docker Desktop and log it in to Docker Hub
+(`docker login`) with an account that can push `thomergil/cannonball`.
+
 Never commit any of these credentials, or anything that names where they are kept.
 `.gitignore` excludes `*.p8`, `*.p12`, `*.pem`, `.env*` and `.release-signing*`; a key
 saved under any other name is not excluded.
@@ -65,7 +69,11 @@ saved under any other name is not excluded.
    those five files, and updates `Casks/cannonball.rb` in `thomergil/homebrew-tap`.
    Publishing the release also starts `.github/workflows/publish.yml`, which uploads the
    package to PyPI as `cannonball-eos`.
-5. Check the result:
+5. `scripts/release.sh docker`. This builds the Docker image from the tag for amd64 and
+   arm64, pushes it to Docker Hub as `thomergil/cannonball:<version>` and `:latest`, and
+   checks that each pushed image runs the new version. It refuses unless HEAD is the
+   commit tagged `v<version>`, as it is right after `publish`.
+6. Check the result:
    - `gh run list --workflow publish.yml` shows the PyPI upload succeeded.
    - `curl -sL https://github.com/thomergil/cannonball/releases/latest/download/appcast.xml`
      offers the new version.
@@ -74,8 +82,9 @@ saved under any other name is not excluded.
 Every release must include `appcast.xml`. Installed apps read the feed from the latest
 release, so a release without one stops all Mac updates.
 
-If a step fails, the scripts say why. Fix the cause and run the step again. Both
-steps refuse once the tag `v<version>` exists. To finish a partly published release,
+If a step fails, the scripts say why. Fix the cause and run the step again. `build`
+and `publish` refuse once the tag `v<version>` exists; `docker` runs only when HEAD is the
+commit tagged `v<version>`. To finish a partly published release,
 run what is left, from the repository root:
 
 ```sh
@@ -86,3 +95,4 @@ gh release create v<version> --verify-tag --title "Cannonball <version>" --notes
 
 Then, in `Casks/cannonball.rb` in `thomergil/homebrew-tap`, set `version` to
 `<version>` and `sha256` to the first field of `dist/Cannonball-<version>.dmg.sha256`.
+Then run `scripts/release.sh docker`.

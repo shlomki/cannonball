@@ -6,9 +6,13 @@
 #                                unversioned copy the README links to
 #   scripts/release.sh publish   tag, publish the GitHub release (which uploads the
 #                                package to PyPI), update the Homebrew cask
+#   scripts/release.sh docker    after publish: build the Docker image from the tag for
+#                                amd64 and arm64, and push it to Docker Hub as <version>
+#                                and latest
 #
-# Both steps refuse to run unless HEAD is a clean main, equal to origin/main, whose
-# tests passed on GitHub, and releases/<version>.md holds the release notes.
+# build and publish refuse to run unless HEAD is a clean main, equal to origin/main,
+# whose tests passed on GitHub, and releases/<version>.md holds the release notes.
+# docker refuses to run unless HEAD is the release's tag.
 # build-macos.sh's NOTARY_* and SIGNING_IDENTITY settings pass through.
 set -eu
 cd "$(dirname "$0")/.." >/dev/null
@@ -27,6 +31,9 @@ TAG=v$VERSION
 NOTES=releases/$VERSION.md
 DMG=dist/$APP_NAME-$VERSION.dmg
 LATEST=dist/$APP_NAME.dmg
+COMPOSE=packaging/docker/compose.yaml
+IMAGE=$(sed -n 's/^ *image: *\([^: ]*\):latest$/\1/p' "$COMPOSE")  # what users pull
+PLATFORMS=linux/amd64,linux/arm64
 
 check_source() {
   [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || fail "Check out main."
@@ -83,8 +90,29 @@ sys.stdout.write(base64.b64encode(cask.encode()).decode())
   echo "Published $TAG. Check that the PyPI upload finished: gh run list --repo $REPO --workflow publish.yml"
 }
 
+docker_image() {
+  [ -n "$IMAGE" ] || fail "$COMPOSE names no image ending in :latest."
+  command -v docker >/dev/null || fail "Install Docker Desktop: it builds the image."
+  docker buildx version >/dev/null 2>&1 || fail "docker buildx is missing: update Docker Desktop."
+  docker info >/dev/null 2>&1 || fail "Start Docker Desktop."
+  [ -z "$(git status --porcelain)" ] || fail "Commit or stash every change first."
+  git fetch -q origin --tags
+  [ "$(git rev-parse HEAD)" = "$(git rev-parse -q --verify "$TAG^{commit}")" ] \
+    || fail "HEAD is not $TAG: run scripts/release.sh publish first, or check out $TAG."
+  # --no-cache: each release installs Debian's packages as they are that day.
+  docker buildx build --no-cache --platform "$PLATFORMS" -f packaging/docker/Dockerfile \
+    -t "$IMAGE:$VERSION" -t "$IMAGE:latest" --push .
+  for platform in $(echo "$PLATFORMS" | tr , ' '); do
+    GOT=$(docker run --rm --pull always --platform "$platform" --entrypoint python "$IMAGE:$VERSION" \
+      -c 'import cannonball; print(cannonball.__version__)')
+    [ "$GOT" = "$VERSION" ] || fail "$IMAGE:$VERSION for $platform runs Cannonball ${GOT:-(nothing)}, not $VERSION."
+  done
+  echo "Pushed $IMAGE:$VERSION and $IMAGE:latest for $PLATFORMS."
+}
+
 case "${1:-}" in
   build) build ;;
   publish) publish ;;
-  *) fail "Usage: scripts/release.sh build|publish" ;;
+  docker) docker_image ;;
+  *) fail "Usage: scripts/release.sh build|publish|docker" ;;
 esac

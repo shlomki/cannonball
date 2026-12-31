@@ -62,8 +62,7 @@ Logs: `~/Library/Logs/cannonball.log` (macOS), `~/.local/state/cannonball/cannon
 
 On a Linux server or NAS, such as a Synology, Cannonball can run in Docker:
 see [packaging/docker](https://github.com/thomergil/cannonball/blob/main/packaging/docker/README.md).
-Docker on a Mac or Windows PC does not work, because its containers are not on
-your local network; use the app instead.
+Docker Desktop does not work, on any computer; on a Mac, install the app instead.
 
 ## Development
 
