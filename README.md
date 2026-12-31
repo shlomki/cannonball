@@ -12,7 +12,11 @@ Replaces Canon [Image Transfer Utility 2](https://asia.canon/en/support/02007268
 <a href="https://github.com/thomergil/cannonball/releases/latest/download/Cannonball.dmg"><img src="https://raw.githubusercontent.com/thomergil/cannonball/main/packaging/macos/download.svg" alt="Download for macOS" width="220"></a>
 
 **macOS 13+, Apple Silicon:** open the downloaded Cannonball.dmg, drag the app
-to Applications, open it and allow local network access. Or:
+to Applications, open it and allow local network access.
+
+## Command-line install
+
+**macOS**, with Homebrew:
 
 ```sh
 brew tap thomergil/tap
