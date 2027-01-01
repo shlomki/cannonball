@@ -53,8 +53,14 @@ FINISH = [
     (0x1003, ()),
 ]
 
-OBJECT_ADDED_EX64 = 0xC1A7  # Canon EOS ObjectAddedEx64 (newly shot objects)
-OBJECT_RECORD = 0xC1AB  # RequestObjectTransferFTP64 (objects offered for transfer)
+OBJECT_RECORD = 0xC1AB  # an image the camera wants to send
+# ObjectAddedEx64 (libgphoto2 ptp.h): a file or folder the camera just wrote to its card.
+# An EOS 90D then offers each new image in turn; an EOS R announces a photo shot during
+# a session and never offers it.
+OBJECT_ADDED = 0xC1A7
+FOLDER = 0x3001  # object format PTP_OFC_Association (libgphoto2 ptp.h)
+FOLDER_KIND = 0x10  # kind field of a folder's 0xC1A7 record; a file's is 0x20
+MAX_OFFER_SIZE = 0xFFFF_FFFF  # 0xC1AB sizes and 0x9174 offsets are u32
 # RequestAutoSendImages (libgphoto2 ptp.h). Its body is a u32 state; an EOS 90D sends
 # AUTO_SENDING with the images it offers and AUTO_SEND_DONE once it has sent its last one.
 REQUEST_AUTO_SEND = 0xC1B1
@@ -81,7 +87,7 @@ TIMESTAMP_LENGTH = len("20260708T091035")
 class ObjectRecord:
     handle: int
     size: int
-    path: str  # on the camera, e.g. B:/DCIM/100CANON/IMG_0952.JPG
+    path: str  # on the camera, e.g. B:/DCIM/100CANON/IMG_0952.JPG; from announced(), the bare name
     format: int = 0
 
 
@@ -109,26 +115,41 @@ def events(data: bytes) -> Iterator[tuple[int, bytes]]:
 
 
 def objects(data: bytes) -> list[ObjectRecord]:
-    """Objects offered or added in GetEvent data.
+    """Images offered in GetEvent data.
 
-    0xC1AB (RequestObjectTransferFTP64): u32 handle, u32 format, u32 (0x20),
-    u32 size, u32 (0), u32 thumbnail handle, NUL-terminated path.
-
-    0xC1A7 (ObjectAddedEx64): u32 handle, storage, format, protection, u32 (0x20),
-    u64 size, two u32 fields, NUL-terminated file name. The worker follows the
-    notification with ObjectInfo before reading the object.
+    Body: u32 handle, u32 format, u32 (0x20), u32 size, u32 (0),
+    u32 thumbnail handle, NUL-terminated path.
     """
     out = []
     for kind, body in events(data):
-        if kind == OBJECT_RECORD and len(body) >= 24:
-            handle, fmt, _, size = struct.unpack_from("<4I", body)
-            path = body[24:].split(b"\0")[0].decode("latin-1")
-            out.append(ObjectRecord(handle, size, path, fmt))
-        elif kind == OBJECT_ADDED_EX64 and len(body) >= 36:
-            handle, _, fmt = struct.unpack_from("<3I", body)
-            size = struct.unpack_from("<Q", body, 20)[0]
-            path = body[36:].split(b"\0")[0].decode("latin-1")
-            out.append(ObjectRecord(handle, size, path, fmt))
+        if kind != OBJECT_RECORD or len(body) < 24:
+            continue
+        handle, fmt, _, size = struct.unpack_from("<4I", body)
+        path = body[24:].split(b"\0")[0].decode("latin-1")
+        out.append(ObjectRecord(handle, size, path, fmt))
+    return out
+
+
+def announced(data: bytes) -> list[ObjectRecord]:
+    """Files announced in GetEvent data; path is the bare file name. Folders and files
+    over MAX_OFFER_SIZE (no read can reach past it) are left out; a file whose name is
+    longer than MAX_FILE_NAME gets path "".
+
+    Body: u32 handle, u32 storage, u32 format, u32 protection, u32 (0x20 file, 0x10
+    folder), u64 size, u32 parent folder handle, u32, NUL-terminated name.
+    """
+    out = []
+    for kind, body in events(data):
+        if kind != OBJECT_ADDED or len(body) < 36:
+            continue
+        handle, _, fmt, _, object_kind = struct.unpack_from("<5I", body)
+        if fmt == FOLDER or object_kind == FOLDER_KIND:
+            continue
+        (size,) = struct.unpack_from("<Q", body, 20)
+        if size > MAX_OFFER_SIZE:
+            continue
+        name = body[36 : 36 + MAX_FILE_NAME + 1].split(b"\0")[0]
+        out.append(ObjectRecord(handle, size, name.decode("latin-1") if len(name) <= MAX_FILE_NAME else "", fmt))
     return out
 
 

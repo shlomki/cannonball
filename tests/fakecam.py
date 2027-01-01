@@ -6,6 +6,8 @@ constants and encoders. It models what the EOS 90D was seen to do:
 * offers one image at a time (a 0xC1AB record in GetEvent data), and the
   next only after the previous one was acknowledged with 0x9177;
 * re-offers an unacknowledged image in the next session;
+* announces an image shot during a session with a 0xC1A7 record (ObjectAddedEx64),
+  and then offers it in turn; an EOS R only announces it (offer_shots=False);
 * serves an image as a stream: a session's first read of an image must start
   at offset 0, any other offset is never answered (the 90D hangs, then
   cancels and turns Wi-Fi off).
@@ -29,6 +31,11 @@ PROBE_REQUEST, PROBE_RESPONSE = 13, 14
 
 OK, GENERAL_ERROR, INVALID_HANDLE = 0x2001, 0x2002, 0x2009
 STORAGE, ROOT = 0x00020001, 0x91900000
+FOLDER = 0x3001  # PTP association: a folder such as 101CANON
+NEW_FOLDER = 0x91910000
+OBJECT_ADDED = 0xC1A7
+FILE_KIND, FOLDER_KIND = 0x20, 0x10
+FIRST_HANDLE = 0x91903B82  # handles are given out in steps of 4, as the 90D does
 CAMERA_GUID = uuid.UUID("00000000-0000-4000-8000-0000000090d0")
 
 
@@ -53,6 +60,14 @@ class Image:
 
 def pkt(kind: int, body: bytes = b"") -> bytes:
     return struct.pack("<II", len(body) + 8, kind) + body
+
+
+def notice(handle: int, *, fmt: int, size: int, parent: int, name: str, kind: int = FILE_KIND, protection: int = 0) -> bytes:
+    """A 0xC1A7 record as the EOS 90D sends it: handle, storage, format, protection,
+    kind, u64 size, parent folder handle, parent folder handle | 0x10, NUL-terminated name, 4 zero bytes."""
+    body = struct.pack("<5IQ2I", handle, STORAGE, fmt, protection, kind, size, parent, parent | 0x10)
+    body += name.encode("ascii") + b"\0" + bytes(4)
+    return pkt(OBJECT_ADDED, body)
 
 
 def p16(text: str) -> bytes:
@@ -89,24 +104,28 @@ class FakeCamera:
         first_read_wait: float = 0.0,  # seconds before answering a session's first read, as the 90D after shooting
         request_auto_send: int | None = None,  # body of a 0xC1B1 record in each session's first GetEvent table
         first_offer: int = 1,  # offer images from a session's n-th GetEvent on
-        add_on_event: dict[int, list[Image]] | None = None,  # add newly shot images on the n-th GetEvent
-        added_object_event: int = 0xC1AB,  # event kind for images added after session start
+        shots: dict[int, list[Image]] | None = None,  # images shot during a session, announced in its n-th GetEvent table
+        offer_shots: bool = True,  # False: announce shots but never offer them, as the EOS R
+        new_folder: bool = False,  # announce a new folder before the shots, as the 90D does when it starts 101CANON
+        repeat_notices: bool = False,  # announce unacknowledged unoffered shots again in every GetEvent table
         seed: int = 0,
     ):
         self.paired = paired
         self.name = name
         self.pending = list(images)
         for i, img in enumerate(images):
-            img.handle = img.handle or 0x91903B82 + 4 * i
+            img.handle = img.handle or FIRST_HANDLE + 4 * i
         self.images = {img.handle: img for img in images}
         self.packet_size = packet_size
         self.fragment = fragment
         self.interleave_events = interleave_events
         self.request_auto_send = request_auto_send
         self.first_offer = first_offer
-        self.add_on_event = {n: list(items) for n, items in (add_on_event or {}).items()}
-        self.added_object_event = added_object_event
-        self.added_handles: set[int] = set()
+        self.shots = {n: list(shot) for n, shot in (shots or {}).items()}
+        self.offer_shots = offer_shots
+        self.new_folder = new_folder
+        self.repeat_notices = repeat_notices
+        self.announced: dict[int, Image] = {}  # shots announced and not offered (offer_shots=False); removed when acknowledged
         self.probe = probe
         self.drop_after = drop_after
         self.hang_on = hang_on
@@ -300,13 +319,22 @@ class FakeCamera:
         if code == 0x9116:  # GetEvent
             if session["closed"]:
                 return self._respond(conn, tid, GENERAL_ERROR)
-            for img in self.add_on_event.pop(session["events"] + 1, []):
-                img.handle = img.handle or (max(self.images, default=0x91903B7E) + 4)
-                self.images[img.handle] = img
-                self.pending.append(img)
-                self.added_handles.add(img.handle)
             records = b""
             session["events"] += 1
+            shot = self.shots.pop(session["events"], [])
+            if self.repeat_notices:
+                for img in self.announced.values():
+                    records += notice(img.handle, fmt=img.format, size=img.reported_size, parent=NEW_FOLDER, name=img.name)
+            if shot and self.new_folder:
+                records += notice(NEW_FOLDER, fmt=FOLDER, size=0x40000, parent=ROOT, name="101CANON", kind=FOLDER_KIND, protection=1)
+            for img in shot:
+                img.handle = img.handle or FIRST_HANDLE + 4 * len(self.images)
+                self.images[img.handle] = img
+                if self.offer_shots:
+                    self.pending.append(img)
+                else:
+                    self.announced[img.handle] = img
+                records += notice(img.handle, fmt=img.format, size=img.reported_size, parent=NEW_FOLDER, name=img.name)
             if session["first_event"]:
                 session["first_event"] = False
                 for prop in (0xD1A6, 0xD169, 0xD16A):
@@ -317,26 +345,16 @@ class FakeCamera:
             if session["offered"] is None and self.pending and session["events"] >= self.first_offer:
                 img = self.pending[0]
                 session["offered"] = img.handle
-                if img.handle in self.added_handles and self.added_object_event == 0xC1A7:
-                    # EOS ObjectAddedEx64 layout: handle, storage, format,
-                    # protection, 0x20, u64 size, parent/aux fields, name.
-                    body = struct.pack(
-                        "<5IQ2I", img.handle, STORAGE, img.format, 0, 0x20,
-                        img.reported_size, ROOT, img.handle & 0xFFFFFF00,
-                    ) + img.name.encode("ascii") + b"\0" + bytes(4)
-                    event_kind = 0xC1A7
-                else:
-                    body = struct.pack("<6I", img.handle, img.format, 0x20, img.reported_size, 0, img.handle - 2)
-                    body += img.path.encode("ascii") + b"\0"
-                    event_kind = 0xC1AB
-                records += struct.pack("<II", 8 + len(body), event_kind) + body
+                body = struct.pack("<6I", img.handle, img.format, 0x20, img.reported_size, 0, img.handle - 2)
+                body += img.path.encode("ascii") + b"\0"
+                records += struct.pack("<II", 8 + len(body), 0xC1AB) + body
             records += struct.pack("<II", 8, 0)
             return self._respond(conn, tid, data=records)
 
         if code == 0x9170:  # object info
             (handle,) = params
             if handle == ROOT:
-                return self._respond(conn, tid, data=struct.pack("<3I", STORAGE, 0x3001, 0).ljust(150, b"\0"))
+                return self._respond(conn, tid, data=struct.pack("<3I", STORAGE, FOLDER, 0).ljust(150, b"\0"))
             img = self.images.get(handle)
             if img is None:
                 return self._respond(conn, tid, INVALID_HANDLE)
@@ -347,7 +365,7 @@ class FakeCamera:
         if code == 0x9174:  # read [handle, offset, length, 0, 0]
             handle, offset, length = params[:3]
             img = self.images.get(handle)
-            if img is None or handle != session["offered"]:
+            if img is None or handle not in (session["offered"], *self.announced):
                 return self._respond(conn, tid, INVALID_HANDLE)
             if offset != session["stream"].get(handle, 0):
                 raise Hang  # the 90D cannot seek: it never answers
@@ -375,13 +393,16 @@ class FakeCamera:
             return self._respond(conn, tid, params=(0x80000436, 1))
         if code == 0x9177:  # [handle, 0]: the image is done
             handle = params[0]
-            if handle == session["offered"]:
+            if handle == session["offered"] or handle in self.announced:
                 img = self.images[handle]
                 if self.on_ack:
                     self.on_ack(img)
                 self.acked.append(handle)
-                self.pending.remove(img)
-                session["offered"] = None
+                if handle == session["offered"]:
+                    self.pending.remove(img)
+                    session["offered"] = None
+                else:
+                    del self.announced[handle]
             return self._respond(conn, tid)
         if code == 0x1003:
             session["closed"] = True

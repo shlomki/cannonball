@@ -32,8 +32,8 @@ Facts verified on a real EOS 90D (firmware 1.1.1). Protocol source: epsimatic PR
 ## Camera Wi-Fi lifecycle — 2026-12-31
 - PROTOCOL.md §7.1 holds on the 90D after transfers too (owner's log 2026-12-29: 0xC1B1 `03000000` → `idle_timeout` 10 s → FINISH → left network ~6 s later, back only after off/on) and on the EOS R after pairing (issue #4, closed). So a shot taken after a session ends arrives only after off/on.
 - Auto-send offers only never-sent images (owner and shlomki observed; not in PROTOCOL.md).
-- 0xC1A7 = ObjectAddedEx64. EOS R announces shots taken mid-session as 0xC1A7 only; PR #6 (shlomki, open) parses it as an offer and sets `idle_timeout` 300 s. 90D (2026-11-20): mid-session table carried 0xC1A7 for queued images; the same handles later came as 0xC1AB records, and the worker downloaded them from those records. So on the 90D 0xC1A7 is a notice; treating it as an offer reads and acks an image before the camera offers it (camera's reaction unknown), and the later 0xC1AB offer takes the already-saved path (ack without download).
-- Open: does a longer `idle_timeout` let the 90D send shots taken mid-session? Owner test pending: `[timing] idle_timeout = 300`, off/on, shoot after queue empties. Decides `idle_timeout` default and whether 0xC1A7 parsing is needed.
+- 0xC1A7 notices, PR #6 and the `idle_timeout` default: see 2026-12-31-eos-r-object-added-ex64.
+- Open: with `idle_timeout` above the default, does the 90D offer a shot taken after its queue empties in the same session? (Shots taken while it still sends its queue arrive in that session: the camera announces each, then offers it.) Owner test: `[timing] idle_timeout = 300`, off/on, shoot after the queue empties.
 
 
 ## First read after power-on — 2026-11-20

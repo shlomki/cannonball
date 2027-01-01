@@ -1,5 +1,5 @@
 <!-- AI-only. Terse facts. -->
-# Architecture Contract — v11
+# Architecture Contract — v12
 > Binding. Enforce holds code to Parts, Interfaces, Rules; changes bump version
 > and add a History entry under .architecture/history/. Intent is nonbinding.
 
@@ -19,7 +19,7 @@ Owner priorities, in order: robustness with default settings and no user setup >
 - **status** (`cannonball/status.py`) — in-memory supervisor state for the menu bar; typed `Progress` (worker → supervisor) and frozen `Snapshot`.
 - **menubar** (`cannonball/menubar.py`, `app.py`, `localnet.py`, `services.py`, `updates.py`, `drawing.py`) — macOS app: PyObjC status item, supervisor on a thread, Local Network permission prompt/alert, a one-time notice about retired settings with "Don't tell me again", SMAppService login item, native About window with the project link and Buy me a coffee artwork (`about.py`), Sparkle updater (`updates.py`); `drawing` (circle, stroke, Wi-Fi fan) is also used by `packaging/macos/icon.py`; fixed-width status item; camera icon shimmers only while photos arrive (RECEIVING), holds a still frame while the camera connects (CAMERA); the frame timer runs only while the shimmer is shown.
 - **packaging** (`packaging/`, `scripts/build-macos.sh`) — PyInstaller `.app` with embedded, re-signed Sparkle.framework → signed/notarized `.dmg`, plus a signed appcast (`dist/appcast.xml`); Linux systemd unit; Docker image (Docker Hub `thomergil/cannonball`) + compose for a Linux host or Synology (`packaging/docker/`, `network_mode: host` required, non-root only; bridge, Docker Desktop, rootless unsupported).
-- **tests** (`tests/`) — fake 90D (`fakecam.py`), golden wire recordings (`golden/`), differential test vs pinned GPL reference client.
+- **tests** (`tests/`) — fake 90D (`fakecam.py`; `offer_shots=False` makes it announce shots without offering them, as the EOS R does), golden wire recordings (`golden/`), differential test vs pinned GPL reference client.
 
 ## Interfaces
 
@@ -42,19 +42,19 @@ App: `ConfigError` → line in `config.macos_log()` + one alert naming the probl
 - Event connection: kept open, Probe_Request answered on both connections, Data packets limited to `MAX_CONTROL`; events unused (Canon reports via GetEvent). `camera_name` passes `printable()`.
 - Client override: `worker.Session.client_class` (tests set it to the reference client).
 
-### worker → canon · v4 · function
-Op constants and sequences `SETUP`, `BEFORE_FIRST_READ`, `FINISH`; `REQUEST_AUTO_SEND` (0xC1B1), `AUTO_SENDING, AUTO_SEND_DONE = 2, 3`; `pairing_request(data) -> int | None` (last well-formed u32 0xC1B1 state when `objects(data)` is empty and that state ∉ {2, 3}; else None); `events(data) -> Iterator[(kind, body)]`; `file_name(handle, *candidates) -> str` (first candidate whose last component matches `FILE_NAME` with an extension in `MEDIA_EXTENSIONS`, else `IMG_<handle>`; never a leading dot/dash or path); `objects(data) -> [ObjectRecord(handle,size,path,format)]` (0xC1AB only); `object_info(data) -> ObjectInfo | None`; `capture_time(str) -> datetime | None`. Parsers never raise on malformed input.
+### worker → canon · v5 · function
+Op constants and sequences `SETUP`, `BEFORE_FIRST_READ`, `FINISH`; `REQUEST_AUTO_SEND` (0xC1B1), `AUTO_SENDING, AUTO_SEND_DONE = 2, 3`; `pairing_request(data) -> int | None` (last well-formed u32 0xC1B1 state when `objects(data)` is empty and that state ∉ {2, 3}; else None); `events(data) -> Iterator[(kind, body)]`; `file_name(handle, *candidates) -> str` (first candidate whose last component matches `FILE_NAME` with an extension in `MEDIA_EXTENSIONS`, else `IMG_<handle>`; never a leading dot/dash or path); `objects(data) -> [ObjectRecord(handle,size,path,format)]` (0xC1AB offers only); `announced(data) -> [ObjectRecord]` (0xC1A7 `OBJECT_ADDED` notices; folders (format `FOLDER` or kind `FOLDER_KIND`) and files over `MAX_OFFER_SIZE` left out; path = bare file name, "" if over `MAX_FILE_NAME`); `object_info(data) -> ObjectInfo | None`; `capture_time(str) -> datetime | None`. Parsers never raise on malformed input.
 
 Camera session (wire contract, pinned by `tests/golden/` and exact-ops tests in `tests/test_worker.py`):
 ```
 connect (Init_Command GUID+name, Init_Event) within connect_window
 OpenSession 0x1002[0x41] + SETUP, all sent before checking rc; any non-OK → FAILED
 pairing_request(first GetEvent) not None → log INFO state, finish(0), OK; no polling
-loop: per 0xC1AB record: 0x9170 info → size ≤ 0: FAILED, no ack; already saved or not Download.wants(name): 0x91F0[h] → 0x9177[h, 0]; else
+loop: per 0xC1AB record, or, in a table without one once nothing was offered or newly announced for min(offer_wait, idle_timeout), per announced handle not yet handled this session (at most `worker.MAX_UNOFFERED` kept): 0x9170 info → size ≤ 0: FAILED, no ack; already saved or not Download.wants(name): 0x91F0[h] → 0x9177[h, 0]; else
       (first read only) BEFORE_FIRST_READ
       → 0x9174[h, off, chunk, 0, 0] from off=0, each followed by 0x9102, 0x91E9 progress
       → flush .<name>.cannonball, rename, flush folder → 0x91F0[h] → 0x9177[h, 0]
-      no record: sleep event_poll; stop after idle_timeout (300 s default); 0x9116 GetEvent
+      neither: sleep event_poll; stop after idle_timeout; 0x9116 GetEvent
 finish(count): FINISHED{count}, then FINISH (0x916D[0], 0x9115[0], 0x9114[0], CloseSession), all sent regardless of rc
 ```
 `Session.finish` is the only code that ends a session; both paths call it.
@@ -89,7 +89,7 @@ Files: `state_dir/{guid,hosts.json,local-network-alert-shown,retired-settings-su
 ## Rules
 - **ack-after-durable-save** *(error)* — `0x91F0`/`0x9177` for a handle are sent only after its file is flushed (`disk.flush_to_disk`), renamed into place and its folder flushed, or an identical-size file already exists, or `Download.wants(name)` is false (file never read; the same ops as for an already-saved file); size ≤ 0 is never saved or acked. _Check: `worker.Session.transfer`; `tests/test_worker.py`._ _History: 2026-11-19-canon-session-protocol, 2026-12-29-pairing-guid, 2026-12-31-download-extension-filter._
 - **restart-image-from-zero** *(error)* — every image download starts at offset 0 into a newly created temp file; no resume across sessions or connections. _Check: `worker.Session.download`; fakecam never answers a first read at offset ≠ 0._ _History: 2026-11-19-canon-session-protocol._
-- **wire-matches-golden** *(error)* — bytes sent on both PTP/IP connections equal `tests/golden/*` and the pinned reference client; a deliberate change to a recorded sequence needs a real-camera check, re-recorded golden files and a History entry; a new branch (no recording possible: golden files record the retired stack) needs an exact-ops test in `tests/test_worker.py`, a real-camera check and a History entry. _Check: `pytest tests/test_golden.py tests/test_differential.py tests/test_worker.py`._ _History: 2026-11-19-canon-session-protocol, 2026-11-20-mit-rewrite-verification, 2026-12-31-download-extension-filter._
+- **wire-matches-golden** *(error)* — bytes sent on both PTP/IP connections equal `tests/golden/*` and the pinned reference client; a deliberate change to a recorded sequence needs a real-camera check, re-recorded golden files and a History entry; a new branch (no recording possible: golden files record the retired stack) needs an exact-ops test in `tests/test_worker.py`, a real-camera check and a History entry; that test may count a run of idle GetEvents as one op when their number depends on timing. _Check: `pytest tests/test_golden.py tests/test_differential.py tests/test_worker.py`._ _History: 2026-11-19-canon-session-protocol, 2026-11-20-mit-rewrite-verification, 2026-12-31-eos-r-object-added-ex64._
 - **no-gpl-code** *(error)* — no GPL-licensed code in the tree; the reference client is fetched at pinned URL+SHA-256 into gitignored `tests/.reference/`. _Check: `.gitignore`; grep for vendored sources; `REF_SHA256` in `tests/test_differential.py`._ _History: 2026-11-20-mit-rewrite-verification._
 - **worker-isolation** *(error)* — PTP/IP traffic happens only in the spawned worker process; supervisor/menubar reach the worker only via `worker.main` as process target and its exit-code constants, never import or call `ptpip`/`canon`; one worker at a time. _Check: grep `ptpip`/`canon`/`Session` in `__main__.py`, `menubar.py`._ _History: 2026-11-19-canon-session-protocol._
 - **no-camera-port-probes** *(error)* — reachability is ICMP ping only; TCP to the camera port only via `ptpip.Client` in the worker. _Check: grep `create_connection`/`socket(` outside `ptpip.py`, `localnet.py`, `dnssd.py`._ _History: 2026-11-19-canon-session-protocol._
