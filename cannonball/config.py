@@ -71,6 +71,7 @@ class Timing:
     read_timeout: float
     event_poll: float
     idle_timeout: float
+    offer_wait: float
     stall_timeout: float
     keepalive_idle: int
     keepalive_interval: int

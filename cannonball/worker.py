@@ -39,6 +39,8 @@ NO_CAMERA = 3  # never got a session within connect_window
 FAILED = 4  # session broke part way; retry
 NO_SPACE = 5  # the disk is full; retry after consts.NO_SPACE_RETRY
 
+MAX_UNOFFERED = 1000  # most announced photos waiting to be read; a notice past this is dropped
+
 
 class SessionError(Exception):
     pass
@@ -280,17 +282,40 @@ class Session:
                 return OK
 
             count = 0
+            handled: set[int] = set()
+            unoffered: dict[int, canon.ObjectRecord] = {}  # announced, not yet handled
             idle_since = time.monotonic()
+            dropped = False
+            timing = self.cfg.timing
             while True:
+                now = time.monotonic()  # one reading, so an announced photo is fetched before idle_timeout ends the session
+                for obj in canon.announced(events):
+                    if obj.handle in handled or obj.handle in unoffered:
+                        continue
+                    if len(unoffered) >= MAX_UNOFFERED:
+                        if not dropped:
+                            log.warning("%s: the camera announced over %d photos it did not offer; ignoring the rest this session", self.host, MAX_UNOFFERED)
+                            dropped = True
+                        continue
+                    unoffered[obj.handle] = obj
+                    idle_since = now  # a new notice is activity, like a transfer
                 objects = canon.objects(events)
+                if not objects and unoffered and now - idle_since > min(timing.offer_wait, timing.idle_timeout):
+                    # An EOS R announces a photo shot during the session and never offers it.
+                    # A 90D offers what it announces, so this reads a 90D file only if the 90D
+                    # neither offers nor announces anything for that long.
+                    objects = list(unoffered.values())
+                    log.info("%s: downloading %s the camera announced but did not offer", self.host, images(len(objects)))
                 for obj in objects:
+                    handled.add(obj.handle)
+                    unoffered.pop(obj.handle, None)
                     if self.transfer(obj.handle, obj.size, obj.path):
                         count += 1
                     idle_since = time.monotonic()
                 if not objects:
-                    if time.monotonic() - idle_since > self.cfg.timing.idle_timeout:
+                    if now - idle_since > timing.idle_timeout:
                         break
-                    time.sleep(self.cfg.timing.event_poll)
+                    time.sleep(timing.event_poll)
                 self.beat()
                 _, events = self.op(canon.GET_EVENT)
                 self.log_data(canon.GET_EVENT, events)

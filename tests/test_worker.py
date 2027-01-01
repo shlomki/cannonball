@@ -9,13 +9,14 @@ camera's list and no partial file under its name.
 import dataclasses
 import os
 import stat
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import CHUNK, GUID, images
+from conftest import CHUNK, GUID, images, make_config
 from fakecam import FakeCamera, Image
 
 from cannonball import canon, consts, disk, ptpip, worker
@@ -180,18 +181,130 @@ def test_an_image_without_a_known_type_is_downloaded_despite_the_filter(cfg_for)
         assert run(cfg)[0] == worker.OK
     assert [path.read_bytes() for path in saved(cfg)] == [img.data]
     assert [path.name for path in saved(cfg)] == [canon.FALLBACK_NAME.format(handle=img.handle)]
-def test_new_eos_r_object_added_ex64_is_transferred(cfg_for):
-    first, later = images(100), images(200)
-    later[0].path = "B:/DCIM/100CANON/IMG_9001.JPG"
-    with FakeCamera(GUID, first, add_on_event={3: later}, added_object_event=0xC1A7) as cam:
-        cfg = cfg_for(cam.port, **{"timing.idle_timeout": 1, "timing.event_poll": 0.05})
-        code, _ = run(cfg)
+
+
+def polls_once(ops):
+    """The ops with each sequence of consecutive GetEvents kept as one: the number
+    of idle polls depends on timing."""
+    return [op for i, op in enumerate(ops) if op[0] != canon.GET_EVENT or i == 0 or ops[i - 1][0] != canon.GET_EVENT]
+
+
+SHOT_TIMING = {"timing.idle_timeout": 1.0, "timing.event_poll": 0.01, "timing.offer_wait": 0.2}
+
+
+@pytest.mark.parametrize("new_folder", [False, True])
+def test_a_shot_that_is_announced_gets_exactly_the_ops_of_an_offered_one(tmp_path, new_folder):
+    """A photo shot during a session: offered as usual (no notice); announced and
+    offered at once or two polls later (90D), also when the notice comes after the
+    session was quiet for longer than offer_wait (table 30: over 30 polls of 10 ms)
+    and the offer two polls after it; or only announced (EOS R). Cannonball sends the
+    same ops for each, and never asks for a folder."""
+    runs = []
+    late = {"timing.idle_timeout": 3.0}  # 30 polls must fit in it on a slow machine
+    cameras = [({"first_offer": 2}, None, {}), ({}, 2, {}), ({"first_offer": 4}, 2, {}),
+               ({"first_offer": 32}, 30, late), ({"offer_shots": False}, 2, {})]
+    for i, (camera, table, timing) in enumerate(cameras):
+        shot = images(300)
+        offered, camera["shots"] = (shot, {}) if table is None else ([], {table: shot})
+        with FakeCamera(GUID, offered, new_folder=new_folder, **camera) as cam:
+            cfg = make_config(tmp_path / str(i), cam.port, **{**SHOT_TIMING, **timing})
+            code, events = run(cfg)
+        assert code == worker.OK
+        assert cam.acked == [shot[0].handle]
+        assert expected_path(cfg, shot[0]).read_bytes() == shot[0].data
+        assert events[-1] == Progress(Event.FINISHED, count=1)
+        runs.append(polls_once(cam.ops))
+    h = shot[0].handle
+    assert runs[0] == [(canon.OPEN_SESSION, (canon.SESSION_ID,)), *canon.SETUP, (canon.GET_EVENT, ()),
+                       (canon.OBJECT_INFO, (h,)), *canon.BEFORE_FIRST_READ, (canon.READ, (h, 0, 300, 0, 0)),
+                       (canon.STATUS, (canon.STORAGE,)), (canon.PROGRESS, (h, canon.PROGRESS_DONE)),
+                       (canon.TRANSFER_COMPLETE, (h,)), (canon.SAVE_COMPLETE, (h, 0)), (canon.GET_EVENT, ()), *canon.FINISH]
+    assert all(r == runs[0] for r in runs)
+
+
+def test_a_shot_announced_while_another_image_is_offered_waits_its_turn(tmp_path):
+    """The 90D announces a shot while it is still sending; Cannonball takes the
+    images in the order the camera offers them, as if there were no notice."""
+    runs = []
+    for i, announce in enumerate((True, False)):
+        first, shot = images(100, 200)
+        with FakeCamera(GUID, [first] if announce else [first, shot], shots={1: [shot]} if announce else {}) as cam:
+            assert run(make_config(tmp_path / str(i), cam.port, **SHOT_TIMING))[0] == worker.OK
+        assert cam.acked == [first.handle, shot.handle]
+        runs.append(polls_once(cam.ops))
+    assert runs[0] == runs[1]
+
+
+def test_a_notice_for_an_image_already_received_is_ignored(tmp_path):
+    runs = []
+    for i, late_notice in enumerate((True, False)):
+        img = images(100)[0]
+        with FakeCamera(GUID, [img], shots={3: [img]} if late_notice else {}, offer_shots=False) as cam:
+            assert run(make_config(tmp_path / str(i), cam.port, **SHOT_TIMING))[0] == worker.OK
+        assert cam.acked == [img.handle]
+        runs.append(polls_once(cam.ops))
+    assert runs[0] == runs[1]
+
+
+@pytest.mark.parametrize("table", [1, 2])
+def test_a_shot_the_camera_only_announces_is_downloaded_after_the_offered_images(cfg_for, table):
+    """Announced in the table that offers the first image, or in a later one."""
+    first, shot = images(100, 200)
+    with FakeCamera(GUID, [first], shots={table: [shot]}, offer_shots=False) as cam:
+        cfg = cfg_for(cam.port, **SHOT_TIMING)
+        acks_only_when_saved(cam, cfg)
+        code, events = run(cfg)
     assert code == worker.OK
-    assert cam.acked == [first[0].handle, later[0].handle]
-    assert expected_path(cfg, first[0]).read_bytes() == first[0].data
-    assert expected_path(cfg, later[0]).read_bytes() == later[0].data
-    assert (canon.OBJECT_INFO, (later[0].handle,)) in cam.ops
-    assert any(op == canon.READ and params[0] == later[0].handle for op, params in cam.ops)
+    assert cam.errors == []
+    assert cam.acked == [first.handle, shot.handle]
+    assert events[-1] == Progress(Event.FINISHED, count=2)
+
+
+def test_an_announced_shot_is_fetched_before_the_session_ends_even_if_offer_wait_is_longer(cfg_for):
+    shot = images(100)
+    with FakeCamera(GUID, [], shots={2: shot}, offer_shots=False) as cam:
+        code, events = run(cfg_for(cam.port, **{**SHOT_TIMING, "timing.offer_wait": 60}))
+    assert code == worker.OK
+    assert cam.acked == [shot[0].handle]
+    assert events[-1] == Progress(Event.FINISHED, count=1)
+
+
+def test_an_announced_shot_is_fetched_after_offer_wait_not_idle_timeout(cfg_for):
+    shot = images(100)
+    acked_at = []
+    with FakeCamera(GUID, [], shots={2: shot}, offer_shots=False) as cam:
+        cam.on_ack = lambda img: acked_at.append(time.monotonic())
+        start = time.monotonic()
+        assert run(cfg_for(cam.port, **{"timing.event_poll": 0.05, "timing.offer_wait": 0.2, "timing.idle_timeout": 4.0}))[0] == worker.OK
+    assert len(acked_at) == 1 and acked_at[0] - start < 2.0
+
+
+def test_an_offer_past_offer_wait_is_taken_before_an_announced_shot(cfg_for):
+    first, shot = images(100, 200)
+    timing = {"timing.event_poll": 0.3, "timing.offer_wait": 0.2, "timing.idle_timeout": 1.0}
+    with FakeCamera(GUID, [first], shots={1: [shot]}, offer_shots=False, first_offer=2) as cam:
+        assert run(cfg_for(cam.port, **timing))[0] == worker.OK
+    assert cam.acked == [first.handle, shot.handle]
+
+
+def test_a_repeated_notice_does_not_keep_the_session_waiting(cfg_for):
+    shot = images(100)
+    with FakeCamera(GUID, [], shots={2: shot}, offer_shots=False, repeat_notices=True) as cam:
+        result = []
+        session = threading.Thread(target=lambda: result.append(run(cfg_for(cam.port, **SHOT_TIMING))[0]), daemon=True)
+        session.start()
+        session.join(timeout=10)
+    assert result == [worker.OK]
+    assert cam.acked == [shot[0].handle]
+
+
+def test_a_session_keeps_at_most_max_unoffered_announced_shots(cfg_for, monkeypatch, caplog):
+    monkeypatch.setattr(worker, "MAX_UNOFFERED", 2)
+    shots = images(100, 200, 300, 400)
+    with FakeCamera(GUID, [], shots={2: shots}, offer_shots=False) as cam:
+        assert run(cfg_for(cam.port, **SHOT_TIMING))[0] == worker.OK
+    assert cam.acked == [shots[0].handle, shots[1].handle]
+    assert [r.levelname for r in caplog.records if "ignoring the rest" in r.getMessage()] == ["WARNING"]
 
 
 def test_pairing_request_is_finished_at_once(cfg_for):
